@@ -3,6 +3,7 @@ import dataclasses
 import os
 import pathlib
 import signal
+import sqlite3
 import sys
 import threading
 
@@ -27,7 +28,11 @@ def main():
         daten=os.environ.get("DATEN") or str(pathlib.Path.home() / "ms365-email-tenant-copy-macos"),
         passwort=passwort, parallel=int(os.environ.get("PARALLEL_POSTFAECHER") or 0),
         port=int(os.environ.get("PORT") or 8095))
-    speicher = Speicher(einst.daten)
+    try:
+        speicher = Speicher(einst.daten)
+    except (OSError, sqlite3.Error) as f:
+        sys.exit(f"Datenordner {einst.daten} nicht beschreibbar ({f}). "
+                 "Im Container muss der Ordner auf dem Host dem Benutzer 99:100 gehören (siehe README).")
     ablauf = Ablauf(einst, speicher)
     s = server(einst, speicher, ablauf)
     for sig in (signal.SIGTERM, signal.SIGINT):
