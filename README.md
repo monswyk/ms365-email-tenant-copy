@@ -70,6 +70,19 @@ volumes:
 WEB_PASSWORD='your-password'
 MAX_PARALLEL_MAILBOXES=0
 TZ=UTC
+
+# Optional: store the data in a directory of the host instead of a Docker volume
+#DATA_DIR=/srv/appdata/ms365-email-tenant-copy
+#PUID=1000
+#PGID=1000
+```
+
+To use a directory of the host, remove the `#` from the last three lines, adjust path and IDs, and create the directory
+before the first start:
+
+```sh
+mkdir -p /srv/appdata/ms365-email-tenant-copy
+chown 1000:1000 /srv/appdata/ms365-email-tenant-copy
 ```
 
 In both cases, set your own password in `.env`:
