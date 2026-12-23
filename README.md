@@ -33,6 +33,12 @@ mkdir -p daten && sudo chown 99:100 daten
 docker compose up -d --build
 ```
 
+Compose baut das Image direkt aus diesem Repository (`main`), ein Klon ist nicht nötig. Nach Änderungen:
+`docker compose build --no-cache && docker compose up -d`.
+
+Unraid (Compose Manager): `compose.yaml` und `.env` in den Stack einfügen, vorher im Terminal
+`install -d -o 99 -g 100 /mnt/user/appdata/postfach-umzug` ausführen.
+
 Danach `http://RECHNER:8095`, Benutzer `admin`, Kennwort aus `WEB_PASSWORT`. Die Seite spricht nur HTTP:
 im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen. Wer das Kennwort kennt, kann jedes
 Postfach der beiden Tenants kopieren.

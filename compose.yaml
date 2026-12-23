@@ -1,10 +1,20 @@
 services:
   postfach-umzug:
-    build: .
-    image: postfach-umzug
+    build: https://github.com/monswyk/ms365-email-tenant-copy-macos.git#main
+    image: postfach-umzug:latest
     container_name: postfach-umzug
     restart: unless-stopped
     stop_grace_period: 60s
-    env_file: .env
-    ports: ["8095:8095"]
-    volumes: ["${DATEN_ORDNER:-./daten}:/daten"]
+    ports:
+      - "8095:8095"
+    volumes:
+      - ${DATEN_ORDNER:?fehlt}:/daten
+    environment:
+      APP_ID: ${APP_ID:?fehlt}
+      APP_GEHEIMNIS: ${APP_GEHEIMNIS:?fehlt}
+      ALT_TENANT: ${ALT_TENANT:?fehlt}
+      NEU_TENANT: ${NEU_TENANT:?fehlt}
+      WEB_PASSWORT: ${WEB_PASSWORT:?fehlt}
+      PARALLEL_POSTFAECHER: ${PARALLEL_POSTFAECHER:-0}
+    labels:
+      net.unraid.docker.webui: "http://[IP]:[PORT:8095]/"
