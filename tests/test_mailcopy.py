@@ -1,6 +1,8 @@
 import base64
+import contextlib
 import json
 import pathlib
+import sqlite3
 import tempfile
 import threading
 import time
@@ -43,9 +45,9 @@ class Copying(Base):
         reset()
         self.store = new_store(tempfile.mkdtemp())
 
-    def run_job(self, action="copy", folder="", skip_trash=False):
+    def run_job(self, action="copy", folder="", skip_trash=False, move=False):
         self.store.add_job(1, "a@old.example", 2, "a@new.example", folder, skip_trash)
-        job = dict(self.store.read("SELECT * FROM job WHERE only_folder=?", folder)[0], action=action)
+        job = dict(self.store.read("SELECT * FROM job WHERE only_folder=?", folder)[0], action=action, move=move)
         result = runner.execute(self.store, job, threading.Event())
         return result, next(j for j in self.store.jobs() if j["id"] == job["id"])
 
@@ -94,9 +96,60 @@ class Copying(Base):
         self.assertEqual(self.run_job(folder="Missing")[0][0], "failed")
 
     def test_source_safeguard(self):
-        source, _ = core.connect(self.store, JOB, threading.Event())
-        with self.assertRaises(RuntimeError):
-            source.request("POST", source.url + "/folders", {})
+        source, _ = core.connect(self.store, {**JOB, "move": 0}, threading.Event())
+        for method, url in (("POST", source.url + "/folders"), ("DELETE", source.folder_url("x") + "/items/y")):
+            with self.assertRaises(RuntimeError):
+                source.request(method, url)
+
+    def move(self, **options):
+        state.roles = sorted(core.PERMISSIONS | {core.MOVE_PERMISSION})
+        return self.run_job(move=True, **options)
+
+    def left(self):
+        return sum(sum(c.values()) for c in state.boxes["old"].tree().values())
+
+    def test_move(self):
+        before = state.boxes["old"].tree()
+        result, job = self.move()
+        self.assertEqual(result, ("done", ""))
+        self.assertEqual(state.boxes["new"].tree(), before)
+        # 7 appointments and 3 messages with a read receipt request stay
+        self.assertEqual((job["deleted"], job["kept"], self.left()), (299, 10, 10))
+
+    def test_move_after_copy(self):
+        self.run_job()
+        imports = state.imports
+        self.assertEqual(self.move()[1]["deleted"], 299)
+        self.assertEqual(state.imports, imports)
+
+    def test_move_deletes_only_what_is_in_the_target(self):
+        self.run_job()
+        new = state.boxes["new"]
+        inbox = next(fid for fid, f in new.folders.items() if f["wellKnownName"] == "inbox")
+        new.items[inbox] = new.items[inbox][:100]       # as if 150 items were missing in the target
+        job = self.move()[1]
+        self.assertEqual((job["deleted"], job["kept"]), (149, 160))
+
+    def test_move_keeps_items_that_failed(self):
+        old = state.boxes["old"]
+        inbox = next(fid for fid, f in old.folders.items() if f["wellKnownName"] == "inbox")
+        state.broken = old.items[inbox][30]["id"]
+        self.move()
+        self.assertIn(state.broken, [i["id"] for i in old.items[inbox]])
+
+    def test_move_needs_permission(self):
+        self.assertEqual(self.run_job(move=True)[0][0], "failed")
+        self.assertEqual((state.imports, self.left()), (0, 309))
+
+    def test_database_of_the_first_version(self):
+        directory = tempfile.mkdtemp()
+        with contextlib.closing(sqlite3.connect(directory + "/state.sqlite")) as db:
+            db.executescript("""CREATE TABLE copied (source TEXT, target TEXT, item TEXT,
+                PRIMARY KEY (source, target, item)) WITHOUT ROWID; INSERT INTO copied VALUES ('a','b','c');
+                CREATE TABLE folder (job INTEGER, position INTEGER, name TEXT, total INTEGER, done INTEGER DEFAULT 0,
+                size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, PRIMARY KEY (job, position));""")
+        self.assertEqual(Store(directory).copied("a", "b"), {"c": ""})
+        self.assertEqual(Store(directory).jobs(), [])
 
     def test_upload_limit(self):
         before = core.UPLOAD_WINDOW, core.UPLOAD_BYTES
@@ -153,7 +206,7 @@ class Web(Base):
         self.assertNotIn("top-secret", html)
         self.call("/settings/3", {**form, "secret": ""})
         self.assertEqual(self.store.tenant(3)["secret"], "top-secret")
-        self.assertIn("all permissions granted", self.call("/settings/3/check", {})[1])
+        self.assertIn("all permissions for copying granted", self.call("/settings/3/check", {})[1])
         state.roles = ["User.Read.All"]
         self.assertIn("Consent missing for: MailboxFolder", self.call("/settings/3/check", {})[1])
         self.call("/settings/3/delete", {})

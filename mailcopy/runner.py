@@ -14,9 +14,9 @@ def execute(store, job, stop):
         if job["action"] == "check":
             core.check(source, reporter, job["only_folder"], job["skip_trash"])
             return "checked", ""
-        core.copy(source, target, store, reporter, job["only_folder"], job["skip_trash"])
+        core.copy(source, target, store, reporter, job["only_folder"], job["skip_trash"], job["move"])
         n = store.read("SELECT COUNT(*) FROM error WHERE job=?", job["id"])[0][0]
-        return "done", f"Not copied: {n}, see errors" if n else ""
+        return "done", f"Problems: {n}, see errors" if n else ""
     except core.Stopped:
         return "stopped", ""
     except core.GraphError as e:

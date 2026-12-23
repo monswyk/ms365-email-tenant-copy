@@ -22,9 +22,11 @@ class FakeMailbox:
         self.items[fid] = []
         return fid
 
-    def add_item(self, fid, data):
+    def add_item(self, fid, data, kind="IPM.Note", receipt=False):
         self.count += 1
-        self.items[fid].append({"id": f"I/{self.count}+=", "data": data, "size": 1000, "type": "IPM.Note"})
+        item_id = f"I/{self.count}+="
+        self.items[fid].append({"id": item_id, "data": data, "size": 1000, "type": kind, "receipt": receipt})
+        return item_id
 
     def tree(self):
         """Folder path -> items, without folders that must not be copied."""
@@ -48,7 +50,8 @@ def mailboxes():
     deleted = old.add_folder("Gelöscht", known="deleteditems")
     for fid, n in ((inbox, 250), (customers, 45), (deep, 3), (test, 1), (test2, 1), (calendar, 7), (deleted, 2)):
         for x in range(n):
-            old.add_item(fid, base64.b64encode(f"{fid}-{x}".encode()).decode())
+            old.add_item(fid, base64.b64encode(f"{fid}-{x}".encode()).decode(),
+                         "IPM.Appointment" if fid == calendar else "IPM.Note", receipt=fid == inbox and x < 3)
     new.add_folder("Inbox", known="inbox")
     new.add_folder("Calendar", known="calendar", kind="IPF.Appointment")
     new.add_folder("Deleted Items", known="deleteditems")
@@ -90,6 +93,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.handle_request("POST")
 
+    def do_DELETE(self):
+        self.handle_request("DELETE")
+
     def handle_request(self, method):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         url = urllib.parse.urlsplit(self.path)
@@ -115,8 +121,18 @@ class Handler(BaseHTTPRequestHandler):
             state.sessions += 1
             expires = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + 3000)) + ".1052906Z"
             return self.reply(201, {"importUrl": f"{BASE}/import?authtoken=s{state.sessions}", "expirationDateTime": expires})
+        if method == "DELETE":
+            assert rest[2] == "items" and query["disposalType"] == ["softDelete"]
+            box.items[rest[1]] = [i for i in box.items[rest[1]] if i["id"] != rest[3]]
+            self.send_response(204)
+            return self.end_headers()
         if rest[-1] == "items":
             rows = [{k: i[k] for k in ("id", "size", "type")} for i in box.items[rest[1]]]
+            if "$expand" in query:
+                assert "Boolean 0x0029" in query["$expand"][0]
+                for row, i in zip(rows, box.items[rest[1]]):
+                    if i["receipt"]:
+                        row["singleValueExtendedProperties"] = [{"id": "Boolean 0x0029", "value": "true"}]
             return self.paged(url, query, rows)
         parent = None if rest == ["folders"] else rest[1]
         children = [f for f in box.folders.values() if f["parent"] == parent]
@@ -144,8 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.fail(403)
             if state.imports in state.throttled:
                 return self.fail(429, {"Retry-After": "1"})
-            state.boxes["new"].add_item(body["FolderId"], body["Data"])
-        return self.reply(200, {"itemId": "x", "changeKey": "y"})
+            item_id = state.boxes["new"].add_item(body["FolderId"], body["Data"])
+        return self.reply(200, {"itemId": item_id, "changeKey": "y"})
 
     def export(self, box, ids):
         assert len(ids) <= 20
@@ -159,7 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         skip, top = int(query.get("$skip", ["0"])[0]), int(query.get("$top", ["10"])[0])
         body = {"value": rows[skip:skip + top]}
         if skip + top < len(rows):
-            body["@odata.nextLink"] = f"{BASE}{url.path}?$top={top}&$skip={skip + top}"
+            more = {k: v[0] for k, v in query.items()} | {"$skip": skip + top, "$top": top}
+            body["@odata.nextLink"] = f"{BASE}{url.path}?{urllib.parse.urlencode(more)}"
         self.reply(200, body)
 
 

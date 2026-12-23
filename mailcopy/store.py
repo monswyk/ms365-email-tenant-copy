@@ -7,22 +7,26 @@ import threading
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS copied (
-  source TEXT, target TEXT, item TEXT, PRIMARY KEY (source, target, item)) WITHOUT ROWID;
+  source TEXT, target TEXT, item TEXT, target_item TEXT NOT NULL DEFAULT '', PRIMARY KEY (source, target, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tenant (
   id INTEGER PRIMARY KEY, tenant TEXT NOT NULL UNIQUE, app_id TEXT NOT NULL,
   secret TEXT NOT NULL, access TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS job (
   id INTEGER PRIMARY KEY, source_tenant INTEGER NOT NULL, source TEXT NOT NULL,
   target_tenant INTEGER NOT NULL, target TEXT NOT NULL, only_folder TEXT NOT NULL DEFAULT '',
-  skip_trash INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL DEFAULT '',
+  skip_trash INTEGER NOT NULL DEFAULT 0, move INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'ready', message TEXT NOT NULL DEFAULT '', started TEXT, ended TEXT,
   UNIQUE (source_tenant, source, target_tenant, target, only_folder));
 CREATE TABLE IF NOT EXISTS folder (
   job INTEGER, position INTEGER, name TEXT, total INTEGER, done INTEGER DEFAULT 0,
-  size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, PRIMARY KEY (job, position));
+  size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, kept INTEGER DEFAULT 0, PRIMARY KEY (job, position));
 CREATE TABLE IF NOT EXISTS error (
   job INTEGER, folder TEXT, type TEXT, created TEXT, size INTEGER, reason TEXT);
 """
+
+# Columns added after the first version.
+NEW_COLUMNS = (("copied", "target_item", "TEXT NOT NULL DEFAULT ''"), ("job", "move", "INTEGER NOT NULL DEFAULT 0"),
+               ("folder", "deleted", "INTEGER DEFAULT 0"), ("folder", "kept", "INTEGER DEFAULT 0"))
 
 
 def now():
@@ -40,6 +44,10 @@ class Store:
         self.lock = threading.RLock()
         with self.lock, self.db:
             self.db.executescript(SCHEMA)
+            for table, column, kind in NEW_COLUMNS:
+                if column not in [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self.db.execute("UPDATE tenant SET access='copy' WHERE access='ok'")
 
     def read(self, sql, *values):
         with self.lock:
@@ -50,10 +58,12 @@ class Store:
             return self.db.execute(sql, values).rowcount
 
     def copied(self, source, target):
-        return {r[0] for r in self.read("SELECT item FROM copied WHERE source=? AND target=?", source, target)}
+        """Copied items of the source and their IDs in the target."""
+        return {r[0]: r[1] for r in self.read("SELECT item, target_item FROM copied WHERE source=? AND target=?", source, target)}
 
-    def mark_copied(self, source, target, item):
-        self.write("INSERT OR IGNORE INTO copied VALUES (?,?,?)", source, target, item)
+    def mark_copied(self, source, target, item, target_item):
+        self.write("INSERT OR IGNORE INTO copied (source, target, item, target_item) VALUES (?,?,?,?)",
+                   source, target, item, target_item)
 
     def tenants(self):
         return self.read("SELECT * FROM tenant ORDER BY tenant")
@@ -81,17 +91,17 @@ class Store:
         self.write("DELETE FROM tenant WHERE id=?", tenant_id)
         return ""
 
-    def add_job(self, source_tenant, source, target_tenant, target, only_folder="", skip_trash=False):
+    def add_job(self, source_tenant, source, target_tenant, target, only_folder="", skip_trash=False, move=False):
         return self.write("INSERT OR IGNORE INTO job (source_tenant, source, target_tenant, target, only_folder, "
-                          "skip_trash) VALUES (?,?,?,?,?,?)",
-                          source_tenant, source, target_tenant, target, only_folder, int(skip_trash))
+                          "skip_trash, move) VALUES (?,?,?,?,?,?,?)",
+                          source_tenant, source, target_tenant, target, only_folder, int(skip_trash), int(move))
 
     def jobs(self):
         return self.read("""SELECT j.*, f.*, s.tenant AS source_name, t.tenant AS target_name,
               (SELECT COUNT(*) FROM error e WHERE e.job=j.id) AS errors
             FROM job j LEFT JOIN tenant s ON s.id=j.source_tenant LEFT JOIN tenant t ON t.id=j.target_tenant
             LEFT JOIN (SELECT job, SUM(total) AS total, SUM(done) AS done, SUM(size) AS size,
-              SUM(done_size) AS done_size FROM folder GROUP BY job) f
+              SUM(done_size) AS done_size, SUM(deleted) AS deleted, SUM(kept) AS kept FROM folder GROUP BY job) f
             ON f.job=j.id ORDER BY j.id""")
 
     def delete_job(self, job_id):
@@ -115,6 +125,10 @@ class Reporter:
     def progress(self, position, total, done, size, done_size):
         self.store.write("UPDATE folder SET total=?, done=?, size=?, done_size=? WHERE job=? AND position=?",
                          total, done, size, done_size, self.job_id, position)
+
+    def deleted(self, position, deleted, kept):
+        self.store.write("UPDATE folder SET deleted=?, kept=? WHERE job=? AND position=?",
+                         deleted, kept, self.job_id, position)
 
     def error(self, folder, item, reason):
         self.store.write("INSERT INTO error VALUES (?,?,?,?,?,?)", self.job_id, folder, item.get("type", ""),

@@ -1,7 +1,7 @@
 """Copy engine: transfers an Exchange Online mailbox with its folders to another tenant.
 
 Uses the mailbox import/export API of Microsoft Graph (v1.0).
-The source mailbox is only ever read.
+The source mailbox is only read, unless a job moves items: then verified items are soft-deleted there.
 """
 import base64
 import collections
@@ -32,6 +32,12 @@ SKIP = {"outbox", "searchfolders", "syncissues", "conflicts", "localfailures", "
 TRASH = {"deleteditems", "junkemail"}
 
 PERMISSIONS = {"MailboxItem.ImportExport.All", "MailboxItem.Read.All", "MailboxFolder.ReadWrite.All", "User.Read.All"}
+MOVE_PERMISSION = "MailboxItem.ReadWrite.All"      # needed in the source tenant for moving only
+
+# Never deleted when moving: deleting a meeting could affect its attendees.
+KEEP_TYPES = ("IPM.Appointment", "IPM.OLE.CLASS")
+# Deleting these unread could notify the sender (read receipt and non-receipt requested).
+RECEIPTS = ("Boolean 0x0029", "Boolean 0x0C06")
 
 
 class Stopped(Exception):
@@ -100,14 +106,17 @@ class Tenant:
 
 
 class Mailbox:
-    def __init__(self, tenant, address, read_only, stop=None):
+    def __init__(self, tenant, address, read_only, stop=None, may_delete=False):
         self.tenant, self.address, self.read_only, self.stop = tenant, address, read_only, stop
+        self.may_delete = may_delete
         a = self.request("GET", f"{GRAPH}/users/{urllib.parse.quote(address)}/settings/exchange")
         self.id = a["primaryMailboxId"]
         self.url = f"{GRAPH}/admin/exchange/mailboxes/{urllib.parse.quote(self.id, safe=':@')}"
 
     def request(self, method, url, body=None):
-        if self.read_only and method != "GET" and not url.endswith("/exportItems"):
+        allowed = (method == "GET" or url.endswith("/exportItems")
+                   or (self.may_delete and method == "DELETE" and "/items/" in url))
+        if self.read_only and not allowed:
             raise RuntimeError("Safeguard: the source mailbox must only be read.")
         data = None if body is None else json.dumps(body).encode()
         if method == "POST" and data is None:
@@ -140,8 +149,21 @@ class Mailbox:
             if f.get("childFolderCount"):
                 yield from self.folders(f["id"], f["path"])
 
-    def items(self, folder_id):
-        return self.pages(self.folder_url(folder_id) + "/items?$select=id,type,size,createdDateTime&$top=100")
+    def items(self, folder_id, receipts=False):
+        query = {"$select": "id,type,size,createdDateTime", "$top": 100}
+        if receipts:
+            condition = " or ".join(f"id eq '{r}'" for r in RECEIPTS)
+            query["$expand"] = f"singleValueExtendedProperties($filter={condition})"
+        return self.pages(self.folder_url(folder_id) + "/items?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote))
+
+    def delete(self, folder_id, item_id):
+        """Soft delete: the item stays recoverable for the retention time of the mailbox."""
+        try:
+            self.request("DELETE", f"{self.folder_url(folder_id)}/items/{urllib.parse.quote(item_id, safe='')}"
+                                   "?disposalType=softDelete")
+        except GraphError as e:
+            if e.status != 404:     # already gone, for example after a repeated request
+                raise
 
     def export(self, ids):
         a = self.request("POST", self.url + "/exportItems", {"itemIds": ids})
@@ -296,8 +318,38 @@ def export_batch(source, batch):
         return result
 
 
-def copy(source, target, store, reporter, only_folder="", skip_trash=False):
-    """Copies everything the store does not list as copied yet."""
+def must_stay(item):
+    asks_receipt = any(str(p.get("value")).lower() == "true" for p in item.get("singleValueExtendedProperties") or [])
+    return asks_receipt or (item.get("type") or "").startswith(KEEP_TYPES)
+
+
+def delete_copied(source, target, folder, target_id, items, copied, pool, reporter, position):
+    """Deletes source items that are verifiably present in the target folder."""
+    present = {i["id"] for i in target.items(target_id)}
+    running, kept = [], 0
+    for i in items:
+        if i["id"] not in copied:
+            continue                # not copied, already reported as an error
+        if must_stay(i) or copied[i["id"]] not in present:
+            kept += 1
+        else:
+            running.append((i, pool.submit(source.delete, folder["id"], i["id"])))
+    deleted, stopped = 0, False
+    for i, future in running:
+        try:
+            future.result()
+            deleted += 1
+        except Stopped:
+            stopped = True
+        except GraphError as e:
+            reporter.error(label(folder), i, f"Copied, but not deleted in the source: {e}")
+    reporter.deleted(position, deleted, kept)
+    if stopped:
+        raise Stopped
+
+
+def copy(source, target, store, reporter, only_folder="", skip_trash=False, move=False):
+    """Copies everything the store does not list as copied yet. With move, deletes it in the source afterwards."""
     stop = source.stop
     copied = store.copied(source.id, target.id)
     importer = Importer(target)
@@ -318,7 +370,7 @@ def copy(source, target, store, reporter, only_folder="", skip_trash=False):
                 continue
             if not f["active"]:
                 continue
-            items = list(source.items(f["id"]))
+            items = list(source.items(f["id"], receipts=move))
             pending = [i for i in items if i["id"] not in copied]
             size = sum(i.get("size") or 0 for i in items)
             done, done_size = len(items) - len(pending), size - sum(i.get("size") or 0 for i in pending)
@@ -338,17 +390,20 @@ def copy(source, target, store, reporter, only_folder="", skip_trash=False):
                 stopped = False
                 for i, future in running:
                     try:
-                        future.result()
+                        new_id = (future.result() or {}).get("itemId") or ""
                     except Stopped:
                         stopped = True
                     except GraphError as e:
                         reporter.error(label(f), i, e)
                     else:
-                        store.mark_copied(source.id, target.id, i["id"])
+                        store.mark_copied(source.id, target.id, i["id"], new_id)
+                        copied[i["id"]] = new_id
                         done, done_size = done + 1, done_size + (i.get("size") or 0)
                 reporter.progress(index[f["id"]], len(items), done, size, done_size)
                 if stopped:
                     raise Stopped
+            if move:
+                delete_copied(source, target, f, target_id, items, copied, pool, reporter, index[f["id"]])
 
 
 def sign_in(row):
@@ -359,7 +414,9 @@ def connect(store, job, stop):
     rows = [store.tenant(job["source_tenant"]), store.tenant(job["target_tenant"])]
     if None in rows:
         raise GraphError(0, "Settings", "the tenant is no longer configured")
-    source = Mailbox(sign_in(rows[0]), job["source"], True, stop)
+    if job["move"] and MOVE_PERMISSION not in granted(rows[0]):
+        raise GraphError(0, "Permission", f"moving needs {MOVE_PERMISSION} in {rows[0]['tenant']}, nothing was copied")
+    source = Mailbox(sign_in(rows[0]), job["source"], True, stop, may_delete=bool(job["move"]))
     target = Mailbox(sign_in(rows[1]), job["target"], False, stop)
     if source.id == target.id:
         raise GraphError(0, "Mailbox", "source and target are the same mailbox")
@@ -381,12 +438,19 @@ def list_folders(row, address):
     return [label(f) for f in select(Mailbox(sign_in(row), address, True))]
 
 
+def granted(row):
+    """Permissions the app has in this tenant."""
+    token = sign_in(row).headers()["Authorization"].split(".")[1]
+    return set(json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))).get("roles", []))
+
+
 def check_access(row):
-    """Signs in and compares the granted permissions. '' means everything is fine."""
+    """Returns "move" (copy and move), "copy" (copy only) or a description of the problem."""
     try:
-        token = sign_in(row).headers()["Authorization"].split(".")[1]
+        roles = granted(row)
     except GraphError as e:
         return str(e)
-    roles = set(json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))).get("roles", []))
     missing = sorted(PERMISSIONS - roles)
-    return "Consent missing for: " + ", ".join(missing) if missing else ""
+    if missing:
+        return "Consent missing for: " + ", ".join(missing)
+    return "move" if MOVE_PERMISSION in roles else "copy"

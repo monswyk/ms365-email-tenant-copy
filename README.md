@@ -3,7 +3,7 @@
 Copies Exchange Online mailboxes from one Microsoft 365 tenant to another, including folders, calendars, contacts and
 tasks. Works for user and shared mailboxes. No additional Microsoft license required.
 
-- The source mailbox is only read, never changed.
+- Copy or move. When copying, the source mailbox is only read, never changed.
 - Any number of mailboxes at the same time, but never two jobs on the same mailbox.
 - Resumes where it left off after a stop or restart.
 - Running it again copies only what is new or missing.
@@ -104,6 +104,8 @@ app in step 4.
    - `MailboxItem.Read.All`
    - `MailboxFolder.ReadWrite.All`
    - `User.Read.All`
+
+   Only if you want to **move** items (delete them in the source), also add `MailboxItem.ReadWrite.All`.
 5. Go to **Certificates & secrets → New client secret**. Copy the **Value** right away, it is shown only once. The
    *Secret ID* next to it is not needed.
 
@@ -126,7 +128,7 @@ For **both** entries:
 
 1. Copy the link **Grant admin consent** and open it in a private browser window. Sign in as a Global Administrator of
    **that** tenant and accept the four permissions. You end up on office.com, which is expected.
-2. Click **Check access**. Expected result: *Access checked, all permissions granted.*
+2. Click **Check access**. Expected result: *Access checked, all permissions for copying granted.*
 
 > **Note:** Right after granting consent, **Check access** can still report *Consent missing for: …* although everything is
 > correct. Microsoft needs a few minutes to apply the permissions. Wait about 5 minutes and check again. If the message is
@@ -152,6 +154,27 @@ Nobody has to sign in to individual mailboxes. Access works through the app.
 3. **Copy** starts the job. You can close the page.
 4. **Folders and errors** shows the progress per folder and the list of errors, also as CSV.
 5. Shortly before the switch, click **Continue copying** to transfer what is new or missing.
+
+## Moving instead of copying
+
+Select **Move instead of copy** when adding a mailbox. Items are then deleted in the source, folder by folder, after they
+were copied. This is off by default.
+
+- An item is deleted only if it was copied **and** is found in the target folder. Everything else stays in the source.
+- It is a soft delete. Items leave the folder but remain recoverable for the retention time of the mailbox, by default
+  14 days. They count towards the *Recoverable Items* quota, which can fill up with large mailboxes. Further items are then
+  not deleted and listed as errors, nothing is lost.
+- **Always kept in the source:** calendar items, because deleting a meeting could affect its attendees, and messages whose
+  sender requested a read receipt, because deleting them could notify the sender. The number is shown as *kept*.
+- Empty folders remain in the source.
+- Moving also works after copying: remove the mailbox from the list, add it again with **Move** selected. Items that were
+  already copied are not copied again.
+
+This needs the additional permission `MailboxItem.ReadWrite.All`. If you add it later: add it to the app (step 2.4), then
+grant consent again in the **source** tenant (step 4). **Check access** shows whether moving is possible. Without the
+permission a move job stops before copying anything.
+
+Recommendation: copy first, check the new mailbox, then move.
 
 ## 7. Clean up
 
@@ -185,6 +208,7 @@ This rebuilds the image from the current `main` branch. Running jobs resume on t
   the settings.
 - All users share one password and one list.
 - The web interface uses plain HTTP. Keep it on your internal network or put it behind a reverse proxy with TLS.
+- With `MailboxItem.ReadWrite.All` the app can also delete items in all mailboxes of a tenant. Leave it out if you only copy.
 - Client secrets are stored unencrypted in `state.sqlite`, readable only by the service, and are never displayed again.
 
 ## Troubleshooting

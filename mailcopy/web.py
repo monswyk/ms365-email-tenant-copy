@@ -80,8 +80,9 @@ def page(part, side="", refresh=True):
             f'<nav><a href="/">Mailboxes</a><a href="/settings">Settings</a></nav>{body}{FOOTER}</main>{script}</html>')
 
 
-def button(job_id, action, text, primary=False):
-    return (f'<form class="inline" method="post" action="/job/{job_id}/{action}">'
+def button(job_id, action, text, primary=False, question=""):
+    ask = f' onsubmit="return confirm(\'{question}\')"' if question else ""
+    return (f'<form class="inline" method="post" action="/job/{job_id}/{action}"{ask}>'
             f'<button{" class=primary" if primary else ""}>{text}</button></form>')
 
 
@@ -95,18 +96,26 @@ def job_card(job, link=True):
         else:
             lines.append(f'<progress max="{job["total"] or 1}" value="{job["done"] or 0}"></progress>'
                          f'{number(job["done"])} of {number(job["total"])} items, {gb(job["done_size"])} copied')
+            if job["move"]:
+                kept = f', {number(job["kept"])} kept there' if job["kept"] else ""
+                lines.append(f'{number(job["deleted"])} items deleted in the source{kept}')
     if job["message"]:
         lines.append(f'<span class="red">{escape(job["message"])}</span>')
     times = " to ".join(t for t in (job["started"], job["ended"]) if t)
     if times:
         lines.append(f'<span class="muted">{times}</span>')
-    options = [f'only folder "{escape(job["only_folder"])}"'] if job["only_folder"] else []
+    options = ["<b>move: deletes items in the source</b>"] if job["move"] else []
+    options += [f'only folder "{escape(job["only_folder"])}"'] if job["only_folder"] else []
     options += ["without deleted and junk items"] if job["skip_trash"] else []
     if status in ("running", "waiting"):
         buttons = button(job_id, "stop", "Stop")
     else:
         copy = "Copy" if status in ("ready", "checked") else "Continue copying"
-        buttons = button(job_id, "check", "Check") + button(job_id, "copy", copy, True)
+        question = ""
+        if job["move"]:
+            copy = "Move" if status in ("ready", "checked") else "Continue moving"
+            question = "Items are deleted in the source mailbox after they were copied and verified. Continue?"
+        buttons = button(job_id, "check", "Check") + button(job_id, "copy", copy, True, question)
         if not link:
             buttons += button(job_id, "delete", "Remove from list")
     if link:
@@ -144,6 +153,8 @@ def job_form(tenants, values=None, error=""):
             f'<datalist id="folder_list"></datalist><p class="muted" data-hint="folder_list"></p>'
             f'<label class="check"><input type="checkbox" name="skip_trash" value="1"'
             f'{" checked" if "skip_trash" in values else ""}>Skip deleted and junk items</label>'
+            f'<label class="check"><input type="checkbox" name="move" value="1"{" checked" if "move" in values else ""}>'
+            'Move instead of copy: delete items in the source after they were copied and verified</label>'
             f'<button class="primary">Add</button></form><script>{SUGGEST}</script>')
 
 
@@ -161,8 +172,11 @@ def tenant_card(tenant):
     link = (f"https://login.microsoftonline.com/{urllib.parse.quote(tenant['tenant'])}/adminconsent?"
             + urllib.parse.urlencode({"client_id": tenant["app_id"], "redirect_uri": "https://office.com"}))
     access = ""
-    if tenant["access"] == "ok":
-        access = "<p>Access checked, all permissions granted.</p>"
+    if tenant["access"] == "move":
+        access = "<p>Access checked, all permissions granted. Copying and moving are possible.</p>"
+    elif tenant["access"] == "copy":
+        access = ("<p>Access checked, all permissions for copying granted.</p>"
+                  f'<p class="muted">Moving from this tenant also needs {core.MOVE_PERMISSION}.</p>')
     elif tenant["access"]:
         access = f'<p class="red">{escape(tenant["access"])}</p>'
     path = f'/settings/{tenant["id"]}'
@@ -181,12 +195,15 @@ def job_details(store, job):
                        for e in errors)
         html += (f'<h2>Errors ({job["errors"]})</h2><p><a href="/job/{job["id"]}/errors.csv">Download as CSV</a></p>'
                  f'<div class="card scroll"><table><tr><th>Folder<th>Created<th>Reason</tr>{rows}</table></div>')
+
+    def deleted_cells(f):
+        return f'<td class=num>{number(f["deleted"])}<td class=num>{number(f["kept"])}' if job["move"] else ""
     folders = store.read("SELECT * FROM folder WHERE job=? ORDER BY position", job["id"])
     if folders:
         rows = "".join(f'<tr><td>{escape(f["name"])}<td class=num>{number(f["done"])}<td class=num>{number(f["total"])}'
-                       f'<td class=num>{gb(f["size"])}</tr>' for f in folders)
+                       f'<td class=num>{gb(f["size"])}{deleted_cells(f)}</tr>' for f in folders)
         html += ('<h2>Folders</h2><div class="card scroll"><table><tr><th>Folder<th class=num>Copied<th class=num>Total'
-                 f'<th class=num>Size</tr>{rows}</table></div>')
+                 f'<th class=num>Size{"<th class=num>Deleted in source<th class=num>Kept" if job["move"] else ""}</tr>{rows}</table></div>')
     return html
 
 
@@ -326,7 +343,7 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
             elif (ids[0], source) == (ids[1], target):
                 error = "Source and target are the same mailbox."
             elif not store.add_job(ids[0], source, ids[1], target, form.get("only_folder", "").strip("/"),
-                                   "skip_trash" in form):
+                                   "skip_trash" in form, "move" in form):
                 error = "This mailbox is already in the list."
             if error:
                 return self.home(values=form, error=error)
@@ -341,7 +358,7 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
             if parts[2:] == ["delete"]:
                 error = store.delete_tenant(tenant_id)
             elif parts[2:] == ["check"]:
-                store.write("UPDATE tenant SET access=? WHERE id=?", core.check_access(tenant) or "ok", tenant_id)
+                store.write("UPDATE tenant SET access=? WHERE id=?", core.check_access(tenant), tenant_id)
             elif len(parts) == 2:
                 name, app_id, secret = form.get("tenant", "").lower(), form.get("app_id", ""), form.get("secret", "")
                 if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+|" + GUID, name):
