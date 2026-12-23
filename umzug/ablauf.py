@@ -10,7 +10,7 @@ def ausfuehren(speicher, a, stopp):
     """Führt einen Auftrag aus und liefert (status, meldung)."""
     melder = Melder(speicher, a["id"])
     try:
-        quelle, ziel = kern.verbinden(speicher, a["quelle"], a["ziel"], stopp)
+        quelle, ziel = kern.verbinden(speicher, a, stopp)
         if a["aktion"] == "pruefen":
             kern.pruefen(quelle, melder, a["nur_ordner"], a["ohne_papierkorb"])
             return "geprueft", ""
@@ -55,14 +55,18 @@ class Ablauf:
                             "DELETE FROM fehler WHERE auftrag=?"):
                     self.s.schreiben(sql, nr)
 
+    @staticmethod
+    def benutzt(a):
+        return {(a["quelle_tenant"], a["quelle"]), (a["ziel_tenant"], a["ziel"])}
+
     def anstossen(self):
         with self.sperre:
             for a in self.s.lesen("SELECT * FROM auftrag WHERE status='wartet' ORDER BY id"):
-                belegt = {p.lower() for b, _, _ in self.laufend.values() for p in (b["quelle"], b["ziel"])}
+                belegt = set().union(*(self.benutzt(b) for b, _, _ in self.laufend.values()))
                 if self.ende or (self.einst.parallel and len(self.laufend) >= self.einst.parallel):
                     return
                 # Nie zwei Aufträge auf demselben Postfach: das gäbe Doppelte.
-                if {a["quelle"].lower(), a["ziel"].lower()} & belegt:
+                if self.benutzt(a) & belegt:
                     continue
                 stopp = threading.Event()
                 faden = threading.Thread(target=self._lauf, args=(a, stopp), daemon=True)

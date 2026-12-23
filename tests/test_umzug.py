@@ -1,4 +1,5 @@
 import base64
+import json
 import tempfile
 import threading
 import time
@@ -19,12 +20,14 @@ def einst(**k):
 
 APP = "11111111-2222-3333-4444-555555555555"
 
+T = {"quelle_tenant": 1, "ziel_tenant": 2}
+
 
 def speicher(ordner):
     s = Speicher(ordner)
     if not s.tenants():
-        s.tenant_speichern(None, "Alt", "alt", APP, "x", ["a.ch", "a2.ch"])
-        s.tenant_speichern(None, "Neu", "neu", APP, "x", ["b.ch"])
+        s.tenant_speichern(None, "alt.onmicrosoft.com", APP, "x")
+        s.tenant_speichern(None, "neu.onmicrosoft.com", APP, "x")
     return s
 
 
@@ -41,7 +44,7 @@ class Kopieren(unittest.TestCase):
         self.s = speicher(tempfile.mkdtemp())
 
     def lauf(self, aktion="kopieren", ordner="", ohne=False):
-        self.s.anlegen("q@a.ch", "z@b.ch", ordner, ohne)
+        self.s.anlegen(1, "q@a.ch", 2, "z@b.ch", ordner, ohne)
         a = dict(self.s.lesen("SELECT * FROM auftrag WHERE nur_ordner=?", ordner)[0], aktion=aktion)
         r = ablauf.ausfuehren(self.s, a, threading.Event())
         return r, next(x for x in self.s.auftraege() if x["id"] == a["id"])
@@ -88,7 +91,7 @@ class Kopieren(unittest.TestCase):
         self.assertEqual(self.lauf(ordner="Gibtsnicht")[0][0], "fehler")
 
     def test_schutz_der_quelle(self):
-        q, _ = kern.verbinden(self.s, "q@a.ch", "z@b.ch", threading.Event())
+        q, _ = kern.verbinden(self.s, dict(quelle_tenant=1, quelle="q@a.ch", ziel_tenant=2, ziel="z@b.ch"), threading.Event())
         with self.assertRaises(RuntimeError):
             q.anfrage("POST", q.url + "/folders", {})
 
@@ -123,38 +126,43 @@ class Oberflaeche(unittest.TestCase):
     def test_anmeldung_und_fremde_herkunft(self):
         self.assertEqual(self.ruf("/", passwort="falsch")[0], 401)
         self.assertEqual(self.ruf("/gesund", passwort="falsch")[0], 200)
-        self.assertEqual(self.ruf("/neu", {"quelle": "a@b", "ziel": "c@d"}, Origin="https://boese.example")[0], 403)
+        self.assertEqual(self.ruf("/neu", {**T, "quelle": "a@b", "ziel": "c@d"}, Origin="https://boese.example")[0], 403)
         self.assertEqual(self.s.auftraege(), [])
 
     def test_einstellungen(self):
-        neu = {"name": "Dritter", "domaenen": "c.ch, @D.ch", "tenant_id": "alt", "app_id": APP, "geheimnis": "streng-geheim"}
+        neu = {"tenant": "T3.onmicrosoft.com", "app_id": APP, "geheimnis": "streng-geheim"}
         self.assertEqual(self.ruf("/einstellungen/neu", dict(neu, app_id="quatsch"))[0], 400)
-        self.assertEqual(self.ruf("/einstellungen/neu", dict(neu, domaenen="a.ch"))[0], 400)   # gehört schon zu Alt
+        self.assertEqual(self.ruf("/einstellungen/neu", dict(neu, tenant="alt.onmicrosoft.com"))[0], 400)  # doppelt
         code, seite = self.ruf("/einstellungen/neu", neu)
         self.assertEqual(code, 200)
-        self.assertIn("c.ch, d.ch", seite)
+        self.assertIn("t3.onmicrosoft.com", seite)
         self.assertNotIn("streng-geheim", seite)
-        nr = self.s.tenant_fuer("x@D.CH")["id"]
-        self.ruf(f"/einstellungen/{nr}", dict(neu, name="Umbenannt", geheimnis=""))
-        self.assertEqual(self.s.tenant_fuer("x@c.ch")["geheimnis"], "streng-geheim")
-        self.assertIn("alle Rechte vorhanden", self.ruf(f"/einstellungen/{nr}/pruefen", {})[1])
+        self.ruf("/einstellungen/3", dict(neu, geheimnis=""))
+        self.assertEqual(self.s.tenant(3)["geheimnis"], "streng-geheim")
+        self.assertIn("alle Rechte vorhanden", self.ruf("/einstellungen/3/pruefen", {})[1])
         S["rechte"] = ["User.Read.All"]
-        self.assertIn("Zustimmung fehlt für: MailboxFolder", self.ruf(f"/einstellungen/{nr}/pruefen", {})[1])
-        self.ruf(f"/einstellungen/{nr}/loeschen", {})
-        self.assertIsNone(self.s.tenant_fuer("x@c.ch"))
+        self.assertIn("Zustimmung fehlt für: MailboxFolder", self.ruf("/einstellungen/3/pruefen", {})[1])
+        self.ruf("/einstellungen/3/loeschen", {})
+        self.assertIsNone(self.s.tenant(3))
 
-    def test_unbekannte_domaene(self):
-        code, seite = self.ruf("/neu", {"quelle": "q@fremd.ch", "ziel": "z@b.ch"})
-        self.assertEqual(code, 400)
-        self.assertIn("noch nichts hinterlegt", seite)
-        self.assertEqual(self.s.auftraege(), [])
+    def test_postfachliste(self):
+        self.assertEqual(json.loads(self.ruf("/einstellungen/1/postfaecher")[1]),
+                         {"postfaecher": ["info@alt.ch", "support@alt.ch"]})
+
+    def test_auftrag_eingaben(self):
+        gut = {**T, "quelle": "q@a.ch", "ziel": "z@b.ch"}
+        for falsch in ({"quelle_tenant": ""}, {"ziel": ""}, {"ziel_tenant": 1, "ziel": "q@a.ch"}):
+            self.assertEqual(self.ruf("/neu", {**gut, **falsch})[0], 400)
+        self.assertEqual(self.ruf("/neu", gut)[0], 200)
+        self.assertEqual(self.ruf("/neu", gut)[0], 400)                         # schon in der Liste
+        self.assertEqual(self.ruf("/einstellungen/1/loeschen", {})[0], 400)     # noch verwendet
 
     def test_text_wird_maskiert(self):
-        self.ruf("/neu", {"quelle": "<script>@a.ch", "ziel": "z@b.ch"})
+        self.ruf("/neu", {**T, "quelle": "<script>@a.ch", "ziel": "z@b.ch"})
         self.assertNotIn("<script>@a.ch", self.ruf("/")[1])
 
     def test_anhalten_neustart_ohne_doppelte(self):
-        self.ruf("/neu", {"quelle": "q@a.ch", "ziel": "z@b.ch"})
+        self.ruf("/neu", {**T, "quelle": "q@a.ch", "ziel": "z@b.ch"})
         self.ruf("/auftrag/1/kopieren", {})
         warte(lambda: S["imp"] > 40)
         self.assertIn("Läuft gerade (1)", self.ruf("/")[1])
@@ -170,8 +178,8 @@ class Oberflaeche(unittest.TestCase):
         self.assertIn("Fertig", self.ruf("/auftrag/1")[1])
 
     def test_gleiches_postfach_nie_doppelt(self):
-        self.ruf("/neu", {"quelle": "q@a.ch", "ziel": "z@b.ch"})
-        self.ruf("/neu", {"quelle": "q@a.ch", "ziel": "z@b.ch", "nur_ordner": "Test"})
+        self.ruf("/neu", {**T, "quelle": "q@a.ch", "ziel": "z@b.ch"})
+        self.ruf("/neu", {**T, "quelle": "q@a.ch", "ziel": "z@b.ch", "nur_ordner": "Test"})
         self.ruf("/auftrag/1/kopieren", {})
         self.ruf("/auftrag/2/kopieren", {})
         self.assertEqual((self.st(1), self.st(2)), ("laeuft", "wartet"))
@@ -180,7 +188,7 @@ class Oberflaeche(unittest.TestCase):
 
     def test_viele_gleichzeitig(self):
         for i in range(6):
-            self.ruf("/neu", {"quelle": f"q{i}@a.ch", "ziel": f"z{i}@b.ch"})
+            self.ruf("/neu", {**T, "quelle": f"q{i}@a.ch", "ziel": f"z{i}@b.ch"})
             self.ruf(f"/auftrag/{i + 1}/pruefen", {})
         warte(lambda: all(self.st(i + 1) == "geprueft" for i in range(6)))
 

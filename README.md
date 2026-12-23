@@ -51,15 +51,14 @@ Die App erreicht **alle** Postfächer beider Tenants. Nach dem Umzug in beiden T
 
 ## 4. Einstellungen in der Weboberfläche
 
-`http://RECHNER:8095/einstellungen` öffnen und je Tenant einen Eintrag anlegen: Domänen, Verzeichnis-ID, Anwendungs-ID
-und Clientgeheimnis. Anwendungs-ID und Geheimnis sind für beide Tenants gleich, wenn dieselbe App verwendet wird.
-Über die Domäne einer Adresse findet das Programm den passenden Tenant.
+`http://RECHNER:8095/einstellungen` öffnen und beide Tenants eintragen, je mit `onmicrosoft.com`-Name
+(z. B. `t1.onmicrosoft.com`), Anwendungs-ID und Clientgeheimnis. Bei derselben App sind ID und Geheimnis für beide gleich.
+Zugeordnete Domänen spielen keine Rolle.
 
 1. **Administratorzustimmung erteilen** öffnen und als Administrator des jeweiligen Tenants zustimmen.
 2. **Zugang prüfen** meldet, ob die Anmeldung klappt und alle Rechte vorhanden sind.
 
-Als Verzeichnis-ID die GUID nehmen, nicht die Domain. Zieht eine Domain in den anderen Tenant um, sie beim alten Eintrag
-entfernen, beim neuen eintragen und die alten Postfächer über ihre `onmicrosoft.com`-Adresse ansprechen.
+An einzelnen Postfächern muss sich niemand anmelden: Der Zugriff läuft über die App.
 
 Geheimnisse liegen unverschlüsselt in `stand.sqlite` (nur für den Dienst lesbar) und werden nie wieder angezeigt.
 
@@ -67,7 +66,7 @@ Geheimnisse liegen unverschlüsselt in `stand.sqlite` (nur für den Dienst lesba
 
 `http://RECHNER:8095` öffnen.
 
-1. Altes und neues Postfach eintragen, für den ersten Test mit «Nur dieser Ordner».
+1. Quelle und Ziel wählen, jeweils Tenant und Postfach. Für den ersten Test «Nur dieser Ordner» ausfüllen.
 2. **Prüfen** zeigt Anzahl, Grösse und geschätzte Dauer. Kopiert wird dabei nichts.
 3. **Kopieren** startet. Die Seite kann geschlossen werden.
 4. «Ordner und Fehler» zeigt den Stand je Ordner und die Fehlerliste, auch als CSV.

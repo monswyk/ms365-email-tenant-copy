@@ -9,15 +9,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS kopiert (
   quelle TEXT, ziel TEXT, element TEXT, PRIMARY KEY (quelle, ziel, element)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS auftrag (
-  id INTEGER PRIMARY KEY, quelle TEXT NOT NULL, ziel TEXT NOT NULL, nur_ordner TEXT NOT NULL DEFAULT '',
+  id INTEGER PRIMARY KEY, quelle_tenant INTEGER NOT NULL, quelle TEXT NOT NULL,
+  ziel_tenant INTEGER NOT NULL, ziel TEXT NOT NULL, nur_ordner TEXT NOT NULL DEFAULT '',
   ohne_papierkorb INTEGER NOT NULL DEFAULT 0, aktion TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'bereit', meldung TEXT NOT NULL DEFAULT '', beginn TEXT, ende TEXT,
-  UNIQUE (quelle, ziel, nur_ordner));
+  UNIQUE (quelle_tenant, quelle, ziel_tenant, ziel, nur_ordner));
 CREATE TABLE IF NOT EXISTS tenant (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, tenant_id TEXT NOT NULL, app_id TEXT NOT NULL,
+  id INTEGER PRIMARY KEY, tenant TEXT NOT NULL UNIQUE, app_id TEXT NOT NULL,
   geheimnis TEXT NOT NULL, pruefung TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS domaene (
-  domaene TEXT PRIMARY KEY, tenant INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ordner (
   auftrag INTEGER, nr INTEGER, name TEXT, gesamt INTEGER, erledigt INTEGER DEFAULT 0,
   bytes INTEGER DEFAULT 0, bytes_erledigt INTEGER DEFAULT 0, PRIMARY KEY (auftrag, nr));
@@ -40,6 +39,10 @@ class Speicher:
         self.db.row_factory = sqlite3.Row
         self.sperre = threading.RLock()
         with self.sperre, self.db:
+            spalten = {z["name"] for z in self.db.execute("PRAGMA table_info(tenant)")}
+            if "tenant_id" in spalten:      # Vorversion mit Domänen: Kopierstand behalten, Rest neu eingeben
+                for t in ("tenant", "domaene", "auftrag", "ordner", "fehler"):
+                    self.db.execute(f"DROP TABLE IF EXISTS {t}")
             self.db.executescript(SCHEMA)
 
     def lesen(self, sql, *werte):
@@ -56,46 +59,42 @@ class Speicher:
     def merken(self, quelle, ziel, element):
         self.schreiben("INSERT OR IGNORE INTO kopiert VALUES (?,?,?)", quelle, ziel, element)
 
-    def anlegen(self, quelle, ziel, nur_ordner, ohne_papierkorb):
-        return self.schreiben("INSERT OR IGNORE INTO auftrag (quelle, ziel, nur_ordner, ohne_papierkorb) "
-                              "VALUES (?,?,?,?)", quelle, ziel, nur_ordner, int(ohne_papierkorb))
+    def anlegen(self, quelle_tenant, quelle, ziel_tenant, ziel, nur_ordner="", ohne_papierkorb=False):
+        return self.schreiben("INSERT OR IGNORE INTO auftrag (quelle_tenant, quelle, ziel_tenant, ziel, nur_ordner, "
+                              "ohne_papierkorb) VALUES (?,?,?,?,?,?)",
+                              quelle_tenant, quelle, ziel_tenant, ziel, nur_ordner, int(ohne_papierkorb))
 
     def tenants(self):
-        return self.lesen("""SELECT t.*, (SELECT GROUP_CONCAT(domaene, ', ') FROM
-            (SELECT domaene FROM domaene WHERE tenant=t.id ORDER BY domaene)) AS domaenen FROM tenant t ORDER BY name""")
+        return self.lesen("SELECT * FROM tenant ORDER BY tenant")
 
-    def tenant_fuer(self, adresse):
-        z = self.lesen("SELECT t.* FROM tenant t JOIN domaene d ON d.tenant=t.id WHERE d.domaene=?",
-                       adresse.rpartition("@")[2].lower())
+    def tenant(self, nr):
+        z = self.lesen("SELECT * FROM tenant WHERE id=?", nr)
         return z[0] if z else None
 
-    def tenant_speichern(self, nr, name, tenant_id, app_id, geheimnis, domaenen):
+    def tenant_speichern(self, nr, tenant, app_id, geheimnis):
         """Leeres Geheimnis lässt das gespeicherte unverändert. Liefert eine Fehlermeldung oder ''."""
-        with self.sperre, self.db:
-            for d in domaenen:
-                z = self.db.execute("SELECT t.id, t.name FROM domaene d JOIN tenant t ON t.id=d.tenant "
-                                    "WHERE d.domaene=?", (d,)).fetchone()
-                if z and z["id"] != nr:
-                    return f"Die Domäne {d} gehört schon zu «{z['name']}»."
+        try:
             if nr is None:
-                nr = self.db.execute("INSERT INTO tenant (name, tenant_id, app_id, geheimnis) VALUES (?,?,?,?)",
-                                     (name, tenant_id, app_id, geheimnis)).lastrowid
+                self.schreiben("INSERT INTO tenant (tenant, app_id, geheimnis) VALUES (?,?,?)", tenant, app_id, geheimnis)
             else:
-                self.db.execute("UPDATE tenant SET name=?, tenant_id=?, app_id=?, pruefung='', "
-                                "geheimnis=CASE WHEN ?='' THEN geheimnis ELSE ? END WHERE id=?",
-                                (name, tenant_id, app_id, geheimnis, geheimnis, nr))
-                self.db.execute("DELETE FROM domaene WHERE tenant=?", (nr,))
-            self.db.executemany("INSERT INTO domaene VALUES (?,?)", [(d, nr) for d in domaenen])
+                self.schreiben("UPDATE tenant SET tenant=?, app_id=?, pruefung='', "
+                               "geheimnis=CASE WHEN ?='' THEN geheimnis ELSE ? END WHERE id=?",
+                               tenant, app_id, geheimnis, geheimnis, nr)
+        except sqlite3.IntegrityError:
+            return f"{tenant} ist schon eingetragen."
         return ""
 
     def tenant_loeschen(self, nr):
-        with self.sperre, self.db:
-            self.db.execute("DELETE FROM domaene WHERE tenant=?", (nr,))
-            self.db.execute("DELETE FROM tenant WHERE id=?", (nr,))
+        if self.lesen("SELECT 1 FROM auftrag WHERE quelle_tenant=? OR ziel_tenant=? LIMIT 1", nr, nr):
+            return "Der Tenant wird noch von Postfächern in der Liste verwendet."
+        self.schreiben("DELETE FROM tenant WHERE id=?", nr)
+        return ""
 
     def auftraege(self):
-        return self.lesen("""SELECT a.*, o.*, (SELECT COUNT(*) FROM fehler f WHERE f.auftrag=a.id) AS fehler
-            FROM auftrag a LEFT JOIN (SELECT auftrag, SUM(gesamt) AS gesamt, SUM(erledigt) AS erledigt,
+        return self.lesen("""SELECT a.*, o.*, q.tenant AS quelle_name, z.tenant AS ziel_name,
+              (SELECT COUNT(*) FROM fehler f WHERE f.auftrag=a.id) AS fehler
+            FROM auftrag a LEFT JOIN tenant q ON q.id=a.quelle_tenant LEFT JOIN tenant z ON z.id=a.ziel_tenant
+            LEFT JOIN (SELECT auftrag, SUM(gesamt) AS gesamt, SUM(erledigt) AS erledigt,
               SUM(bytes) AS bytes, SUM(bytes_erledigt) AS bytes_erledigt FROM ordner GROUP BY auftrag) o
             ON o.auftrag=a.id ORDER BY a.id""")
 

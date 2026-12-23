@@ -43,7 +43,7 @@ class H(BaseHTTPRequestHandler):
         raw = s.rfile.read(int(s.headers.get("Content-Length") or 0)); p = urllib.parse.urlsplit(s.path); q = urllib.parse.parse_qs(p.query)
         seg = [urllib.parse.unquote(x) for x in p.path.strip("/").split("/")]
         base = f"http://127.0.0.1:{S['port']}"
-        if seg[-1] == "token": return s.out(200, dict(access_token="T-" + seg[0] + "." + base64.urlsafe_b64encode(json.dumps({"roles": S["rechte"]}).encode()).decode().rstrip("=") + ".x", expires_in=3600))
+        if seg[-1] == "token": return s.out(200, dict(access_token="T-" + seg[0].split(".")[0].replace("t3", "alt") + "." + base64.urlsafe_b64encode(json.dumps({"roles": S["rechte"]}).encode()).decode().rstrip("=") + ".x", expires_in=3600))
         if seg[0] == "imp":
             assert "Authorization" not in s.headers
             time.sleep(S["langsam"])
@@ -55,6 +55,7 @@ class H(BaseHTTPRequestHandler):
                 j = json.loads(raw); assert j["Mode"] == "create"
                 S["w"]["neu"].item(j["FolderId"], j["Data"]); return s.out(200, {"itemId": "x", "changeKey": "y"})
         ten = s.headers["Authorization"][9:].split(".")[0]; w = S["w"][ten]; S["log"].append((ten, m, p.path))
+        if seg == ["users"]: return s.out(200, {"value": [{"mail": f"Support@{ten}.ch"}, {"mail": None}, {"mail": f"info@{ten}.ch"}]})
         if seg[0] == "users": return s.out(200, {"primaryMailboxId": w.id})
         assert seg[:3] == ["admin", "exchange", "mailboxes"] and seg[3] == w.id, (seg, w.id)
         r = seg[4:]

@@ -346,21 +346,28 @@ def exportiere_paket(quelle, paket):
 
 
 def anmeldung(zeile):
-    return Tenant(zeile["tenant_id"], zeile["app_id"], zeile["geheimnis"])
+    return Tenant(zeile["tenant"], zeile["app_id"], zeile["geheimnis"])
 
 
-def verbinden(speicher, quelle, ziel, stopp):
-    zeilen = []
-    for adresse in (quelle, ziel):
-        z = speicher.tenant_fuer(adresse)
-        if z is None:
-            raise GraphFehler(0, "Einstellungen", f"Für die Domäne von {adresse} ist nichts hinterlegt")
-        zeilen.append(z)
-    q = Postfach(anmeldung(zeilen[0]), quelle, True, stopp)
-    z = Postfach(anmeldung(zeilen[1]), ziel, False, stopp)
+def verbinden(speicher, a, stopp):
+    zeilen = [speicher.tenant(a["quelle_tenant"]), speicher.tenant(a["ziel_tenant"])]
+    if None in zeilen:
+        raise GraphFehler(0, "Einstellungen", "Der Tenant ist nicht mehr hinterlegt")
+    q = Postfach(anmeldung(zeilen[0]), a["quelle"], True, stopp)
+    z = Postfach(anmeldung(zeilen[1]), a["ziel"], False, stopp)
     if q.id == z.id:
         raise GraphFehler(0, "Postfach", "Quelle und Ziel sind dasselbe Postfach")
     return q, z
+
+
+def postfaecher(zeile):
+    """Alle Adressen im Tenant, auch freigegebene Postfächer."""
+    t, url, liste = anmeldung(zeile), f"{GRAPH}/users?$select=mail&$top=999", []
+    while url:
+        a = http_json("GET", url, t.kopf())
+        liste += [u["mail"].lower() for u in a.get("value", []) if u.get("mail")]
+        url = a.get("@odata.nextLink")
+    return sorted(set(liste))
 
 
 RECHTE = {"MailboxItem.ImportExport.All", "MailboxItem.Read.All", "MailboxFolder.ReadWrite.All", "User.Read.All"}

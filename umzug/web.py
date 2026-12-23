@@ -3,6 +3,7 @@ import base64
 import csv
 import hmac
 import io
+import json
 import re
 import urllib.parse
 from html import escape
@@ -25,7 +26,8 @@ p{margin:0 0 8px}.ne{color:var(--ne)}.ro{color:var(--ro)}a{color:var(--ak)}
 .z{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.z>.w{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 label{display:block;flex:1 1 240px}label.c{display:flex;gap:8px;align-items:center}
 nav{display:flex;gap:16px}footer{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:48px;padding-top:16px;border-top:1px solid var(--li);color:var(--ne);font-size:14px}code{overflow-wrap:anywhere}summary{cursor:pointer;margin:12px 0}
-input:not([type=checkbox]){width:100%;font:inherit;padding:8px;border:1px solid var(--li);border-radius:6px;background:var(--bg);color:inherit}
+fieldset{border:0;padding:0;margin:0 0 20px}legend{font-weight:600;padding:0;margin-bottom:4px}fieldset label{margin-bottom:8px}
+input:not([type=checkbox]),select{width:100%;font:inherit;padding:8px;border:1px solid var(--li);border-radius:6px;background:var(--bg);color:inherit}
 button{font:inherit;min-height:40px;padding:0 14px;border-radius:6px;border:1px solid var(--li);background:var(--fl);color:inherit;cursor:pointer}
 button.h{background:var(--ak);border-color:var(--ak);color:var(--fl);font-weight:600}form.i{display:inline}
 progress{width:100%;height:10px;accent-color:var(--ak);margin:8px 0}
@@ -74,7 +76,8 @@ def karte(a, link=True):
                   knopf(nr, "kopieren", "Kopieren" if st in ("bereit", "geprueft") else "Weiter kopieren", True))
         if not link:
             tasten += " " + knopf(nr, "loeschen", "Aus Liste entfernen")
-    return (f'<div class="k"><div class="z"><div class="w"><b>{escape(a["quelle"])}</b><br>nach {escape(a["ziel"])}'
+    return (f'<div class="k"><div class="z"><div class="w"><b>{escape(a["quelle"])}</b> <span class="ne">{escape(a["quelle_name"] or "")}</span><br>'
+            f'nach <b>{escape(a["ziel"])}</b> <span class="ne">{escape(a["ziel_name"] or "")}</span>'
             f'{"<br><span class=ne>" + ", ".join(zusatz) + "</span>" if zusatz else ""}</div>'
             f'<div><b class="{"ro" if st == "fehler" else ""}">{STATUS[st]}</b></div></div>'
             f'{"".join(f"<p>{z}</p>" for z in zeilen)}<div class="z">{tasten}'
@@ -94,34 +97,59 @@ def seite(teil, rest="", nachladen=True):
 
 def tenant_formular(t=None, werte=None):
     w = werte or (dict(t) if t else {})
-    v = {k: escape(w.get(k) or "") for k in ("name", "tenant_id", "app_id", "domaenen")}
+    v = {k: escape(w.get(k) or "") for k in ("tenant", "app_id")}
     return (f'<form class="k" method="post" action="/einstellungen/{t["id"] if t else "neu"}">'
-            f'<div class="z"><label>Bezeichnung<input name="name" required value="{v["name"]}" placeholder="Alter Tenant"></label>'
-            f'<label>Domänen, mit Komma getrennt<input name="domaenen" required value="{v["domaenen"]}" placeholder="example.com, example.org"></label></div>'
-            f'<p></p><div class="z"><label>Verzeichnis-ID (Tenant)<input name="tenant_id" required value="{v["tenant_id"]}"></label>'
+            f'<div class="z"><label>Tenant<input name="tenant" required value="{v["tenant"]}" placeholder="t1.onmicrosoft.com"></label>'
             f'<label>Anwendungs-ID (Client)<input name="app_id" required value="{v["app_id"]}"></label></div>'
             f'<p></p><label>Clientgeheimnis (Wert)<input type="password" name="geheimnis" autocomplete="new-password" '
             f'{"placeholder=unverändert" if t else "required"}></label><p></p><button class="h">Speichern</button></form>')
 
 
 def tenant_karte(t):
-    link = (f"https://login.microsoftonline.com/{urllib.parse.quote(t['tenant_id'])}/adminconsent?"
+    link = (f"https://login.microsoftonline.com/{urllib.parse.quote(t['tenant'])}/adminconsent?"
             + urllib.parse.urlencode({"client_id": t["app_id"], "redirect_uri": "https://office.com"}))
-    stand = t["pruefung"]
-    zeile = "" if not stand else f'<p class="{"" if stand == "ok" else "ro"}">{"Zugang geprüft, alle Rechte vorhanden." if stand == "ok" else escape(stand)}</p>'
-    return (f'<div class="k"><b>{escape(t["name"])}</b><p>{escape(t["domaenen"] or "")}</p>{zeile}<div class="z">'
+    stand, zeile = t["pruefung"], ""
+    if stand:
+        zeile = ('<p>Zugang geprüft, alle Rechte vorhanden.</p>' if stand == "ok"
+                 else f'<p class="ro">{escape(stand)}</p>')
+    return (f'<div class="k"><p><b>{escape(t["tenant"])}</b></p>{zeile}<div class="z">'
             f'<form class="i" method="post" action="/einstellungen/{t["id"]}/pruefen"><button>Zugang prüfen</button></form>'
             f'<a href="{escape(link)}" target="_blank" rel="noopener noreferrer">Administratorzustimmung erteilen</a></div>'
             f'<details><summary>Bearbeiten</summary>{tenant_formular(t)}'
             f'<form method="post" action="/einstellungen/{t["id"]}/loeschen"><button>Entfernen</button></form></details></div>')
 
 
-FORMULAR = """<h2>Postfach hinzufügen</h2>HINWEIS<form class="k" method="post" action="/neu">
-<div class="z"><label>Altes Postfach<input type="email" name="quelle" required></label>
-<label>Neues Postfach<input type="email" name="ziel" required></label></div>
-<p></p><div class="z"><label>Nur dieser Ordner (leer = alles)<input type="text" name="nur_ordner" placeholder="Test"></label>
-<label class="c"><input type="checkbox" name="ohne_papierkorb" value="1">Papierkorb und Junk auslassen</label></div>
-<p></p><button class="h">Hinzufügen</button></form>"""
+def seite_wahl(art, titel, tenants, f):
+    optionen = "".join(f'<option value="{t["id"]}"{" selected" if str(t["id"]) == f.get(art + "_tenant") else ""}>'
+                       f'{escape(t["tenant"])}</option>' for t in tenants)
+    return (f'<fieldset><legend>{titel}</legend><label>Tenant<select name="{art}_tenant" required data-liste="{art}_liste">'
+            f'<option value="">Bitte wählen</option>{optionen}</select></label>'
+            f'<label>Postfach<input type="email" name="{art}" required list="{art}_liste" autocomplete="off" '
+            f'value="{escape(f.get(art, ""))}"></label><datalist id="{art}_liste"></datalist>'
+            f'<p class="ne" data-hinweis="{art}_liste"></p></fieldset>')
+
+
+def auftrag_formular(tenants, f=None, fehler=""):
+    f = f or {}
+    if not tenants:
+        return '<h2>Postfach kopieren</h2><p>Zuerst unter <a href="/einstellungen">Einstellungen</a> beide Tenants hinterlegen.</p>'
+    return (f'<h2>Postfach kopieren</h2><p class="ne">Du kannst die Seite schliessen, kopiert wird im Hintergrund.</p>'
+            f'{f"""<p class="ro">{escape(fehler)}</p>""" if fehler else ""}<form class="k" method="post" action="/neu">'
+            f'{seite_wahl("quelle", "Quelle", tenants, f)}{seite_wahl("ziel", "Ziel", tenants, f)}'
+            f'<label>Nur dieser Ordner (leer = alles)<input name="nur_ordner" value="{escape(f.get("nur_ordner", ""))}"></label>'
+            f'<p></p><label class="c"><input type="checkbox" name="ohne_papierkorb" value="1"'
+            f'{" checked" if "ohne_papierkorb" in f else ""}>Papierkorb und Junk auslassen</label>'
+            f'<p></p><button class="h">Hinzufügen</button></form><script>{WAHL}</script>')
+
+
+# Füllt die Vorschläge für das Postfach, sobald ein Tenant gewählt ist. Tippen geht immer.
+WAHL = """for(const s of document.querySelectorAll('select[data-liste]')){const lade=async()=>{
+const l=document.getElementById(s.dataset.liste),h=document.querySelector(`[data-hinweis=${s.dataset.liste}]`);
+l.replaceChildren();h.textContent='';if(!s.value)return;h.textContent='Postfächer werden geladen';const wahl=s.value;
+let d;try{d=await(await fetch('/einstellungen/'+wahl+'/postfaecher')).json()}catch(e){d={fehler:'nicht erreichbar'}}
+if(wahl!==s.value)return;if(d.fehler){h.textContent='Liste nicht verfügbar: '+d.fehler;return}
+l.replaceChildren(...d.postfaecher.map(p=>{const o=document.createElement('option');o.value=p;return o}));
+h.textContent=d.postfaecher.length+' Adressen gefunden, tippen zum Suchen'};s.addEventListener('change',lade);lade()}"""
 
 
 def server(einst, speicher, ablauf, adresse="0.0.0.0"):
@@ -158,19 +186,16 @@ def server(einst, speicher, ablauf, adresse="0.0.0.0"):
                 return
             teile = url.path.strip("/").split("/")
             if url.path == "/":
-                alle = speicher.auftraege()
-                aktiv = [a for a in alle if a["status"] in ("laeuft", "wartet")]
-                rest = [a for a in alle if a not in aktiv]
-                teil = f"<h2>Läuft gerade ({len(aktiv)})</h2>" + (
-                    "".join(map(karte, aktiv)) or '<p class="ne">Im Moment wird kein Postfach kopiert.</p>')
-                if rest:
-                    teil += f"<h2>Weitere Postfächer ({len(rest)})</h2>" + "".join(map(karte, rest))
-                hinweis = '<p class="ne">Du kannst die Seite schliessen, kopiert wird im Hintergrund.</p>'
-                if not speicher.tenants():
-                    hinweis = '<p>Zuerst unter <a href="/einstellungen">Einstellungen</a> beide Tenants hinterlegen.</p>'
-                return self.antwort(200, teil if url.query else seite(teil, FORMULAR.replace("HINWEIS", hinweis)))
+                return self.start(bool(url.query))
             if url.path == "/einstellungen":
                 return self.einstellungen()
+            if teile[0] == "einstellungen" and teile[2:] == ["postfaecher"] and teile[1].isdigit():
+                t = speicher.tenant(int(teile[1]))
+                try:
+                    d = {"postfaecher": kern.postfaecher(t)} if t else {"fehler": "Tenant unbekannt"}
+                except kern.GraphFehler as f:
+                    d = {"fehler": str(f)}
+                return self.antwort(200, json.dumps(d), "application/json")
             if teile[0] == "auftrag" and len(teile) >= 2 and teile[1].isdigit():
                 nr = int(teile[1])
                 a = next((x for x in speicher.auftraege() if x["id"] == nr), None)
@@ -187,9 +212,20 @@ def server(einst, speicher, ablauf, adresse="0.0.0.0"):
                     return self.antwort(200, self.detail(a) if url.query else seite(self.detail(a)))
             self.antwort(404, "Nicht gefunden")
 
+        def start(self, nur_teil=False, f=None, fehler=""):
+            status = 400 if fehler else 200
+            alle = speicher.auftraege()
+            aktiv = [a for a in alle if a["status"] in ("laeuft", "wartet")]
+            rest = [a for a in alle if a not in aktiv]
+            teil = f"<h2>Läuft gerade ({len(aktiv)})</h2>" + (
+                "".join(map(karte, aktiv)) or '<p class="ne">Im Moment wird kein Postfach kopiert.</p>')
+            if rest:
+                teil += f"<h2>Weitere Postfächer ({len(rest)})</h2>" + "".join(map(karte, rest))
+            return self.antwort(status, teil if nur_teil else seite(teil, auftrag_formular(speicher.tenants(), f, fehler)))
+
         def einstellungen(self, fehler="", werte=None):
             t = f'<p class="ro">{escape(fehler)}</p>' if fehler else ""
-            t += "<h2>Tenants und Domänen</h2>" + ("".join(map(tenant_karte, speicher.tenants())) or
+            t += "<h2>Tenants</h2>" + ("".join(map(tenant_karte, speicher.tenants())) or
                                                      '<p class="ne">Noch nichts hinterlegt.</p>')
             t += ("<h2>Tenant hinzufügen</h2><p class=ne>Das Geheimnis wird gespeichert, aber nie wieder angezeigt.</p>"
                   + tenant_formular(werte=werte))
@@ -198,29 +234,27 @@ def server(einst, speicher, ablauf, adresse="0.0.0.0"):
         def einstellungen_post(self, teile, f):
             """Liefert True, wenn die Antwort schon gesendet ist."""
             nr = int(teile[1]) if teile[1].isdigit() else None
-            t = next((x for x in speicher.tenants() if x["id"] == nr), None)
+            t = speicher.tenant(nr) if nr else None
             if t is None and teile[1:] != ["neu"]:
                 self.antwort(404, "Nicht gefunden")
                 return True
             if teile[2:] == ["loeschen"]:
-                speicher.tenant_loeschen(nr)
+                fehler = speicher.tenant_loeschen(nr)
+                if fehler:
+                    self.einstellungen(fehler)
+                    return True
             elif teile[2:] == ["pruefen"]:
                 speicher.schreiben("UPDATE tenant SET pruefung=? WHERE id=?", kern.zugang_pruefen(t) or "ok", nr)
             elif len(teile) == 2:
-                domaenen = sorted({d.lower().lstrip("@") for d in re.split(r"[,;\s]+", f.get("domaenen", "")) if d})
+                tenant, app_id = f.get("tenant", "").lower(), f.get("app_id", "")
                 fehler = ""
-                if not f.get("name"):
-                    fehler = "Bitte eine Bezeichnung angeben."
-                elif not domaenen or not all(re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d) for d in domaenen):
-                    fehler = "Bitte gültige Domänen angeben, zum Beispiel example.com."
-                elif not re.fullmatch(r"[A-Za-z0-9.-]{3,}", f.get("tenant_id", "")):
-                    fehler = "Die Verzeichnis-ID ist ungültig."
-                elif not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", f.get("app_id", "")):
+                if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", tenant):
+                    fehler = "Bitte den Tenant angeben, zum Beispiel t1.onmicrosoft.com."
+                elif not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", app_id):
                     fehler = "Die Anwendungs-ID ist ungültig."
                 elif t is None and not f.get("geheimnis"):
                     fehler = "Bitte das Clientgeheimnis angeben."
-                fehler = fehler or speicher.tenant_speichern(nr, f["name"], f["tenant_id"], f["app_id"],
-                                                             f.get("geheimnis", ""), domaenen)
+                fehler = fehler or speicher.tenant_speichern(nr, tenant, app_id, f.get("geheimnis", ""))
                 if fehler:
                     self.einstellungen(fehler, f if t is None else None)
                     return True
@@ -264,14 +298,20 @@ def server(einst, speicher, ablauf, adresse="0.0.0.0"):
                     return
                 zurueck = "/einstellungen"
             elif teile == ["neu"]:
-                if "@" not in f.get("quelle", "") or "@" not in f.get("ziel", ""):
-                    return self.antwort(400, "Bitte beide Adressen angeben.")
-                for adresse in (f["quelle"], f["ziel"]):
-                    if speicher.tenant_fuer(adresse) is None:
-                        return self.einstellungen(f"Für die Domäne von {adresse} ist noch nichts hinterlegt. "
-                                                  "Trag sie hier ein und füg das Postfach danach noch einmal hinzu.")
-                speicher.anlegen(f["quelle"].lower(), f["ziel"].lower(), f.get("nur_ordner", "").strip("/"),
-                                 "ohne_papierkorb" in f)
+                nummern = [int(f[k]) if f.get(k, "").isdigit() else 0 for k in ("quelle_tenant", "ziel_tenant")]
+                quelle, ziel = f.get("quelle", "").lower(), f.get("ziel", "").lower()
+                fehler = ""
+                if not all(speicher.tenant(n) for n in nummern):
+                    fehler = "Bitte für Quelle und Ziel einen Tenant wählen."
+                elif "@" not in quelle or "@" not in ziel:
+                    fehler = "Bitte für Quelle und Ziel ein Postfach angeben."
+                elif (nummern[0], quelle) == (nummern[1], ziel):
+                    fehler = "Quelle und Ziel sind dasselbe Postfach."
+                elif not speicher.anlegen(nummern[0], quelle, nummern[1], ziel, f.get("nur_ordner", "").strip("/"),
+                                          "ohne_papierkorb" in f):
+                    fehler = "Dieser Auftrag steht schon in der Liste."
+                if fehler:
+                    return self.start(f=f, fehler=fehler)
             elif len(teile) == 3 and teile[0] == "auftrag" and teile[1].isdigit():
                 nr, aktion = int(teile[1]), teile[2]
                 if aktion in ("pruefen", "kopieren"):
