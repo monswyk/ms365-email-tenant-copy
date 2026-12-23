@@ -13,7 +13,7 @@ from . import core
 
 NAME = "ms365-email-tenant-copy-macos"
 STATUS = {"ready": "Ready", "waiting": "Waiting", "running": "Running", "done": "Done",
-          "checked": "Checked", "stopped": "Stopped", "failed": "Failed"}
+          "checked": "Counted", "stopped": "Stopped", "failed": "Failed"}
 GB_PER_HOUR = 1.2
 GUID = r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
@@ -110,12 +110,17 @@ def job_card(job, link=True):
     if status in ("running", "waiting"):
         buttons = button(job_id, "stop", "Stop")
     else:
-        copy = "Copy" if status in ("ready", "checked") else "Continue copying"
+        verb = "Move" if job["move"] else "Copy"
+        if status in ("ready", "checked"):
+            start = "Start moving" if job["move"] else "Start copying"
+        elif status == "done":
+            start = f"{verb} missing items" if job["errors"] else f"{verb} new items"
+        else:
+            start = "Resume moving" if job["move"] else "Resume copying"
         question = ""
         if job["move"]:
-            copy = "Move" if status in ("ready", "checked") else "Continue moving"
             question = "Items are deleted in the source mailbox after they were copied and verified. Continue?"
-        buttons = button(job_id, "check", "Check") + button(job_id, "copy", copy, True, question)
+        buttons = button(job_id, "check", "Count items only") + button(job_id, "copy", start, True, question)
         if not link:
             buttons += button(job_id, "delete", "Remove from list")
     if link:
@@ -155,7 +160,7 @@ def job_form(tenants, values=None, error=""):
             f'{" checked" if "skip_trash" in values else ""}>Skip deleted and junk items</label>'
             f'<label class="check"><input type="checkbox" name="move" value="1"{" checked" if "move" in values else ""}>'
             'Move instead of copy: delete items in the source after they were copied and verified</label>'
-            f'<button class="primary">Add</button></form><script>{SUGGEST}</script>')
+            f'<button class="primary">Add to list</button></form><script>{SUGGEST}</script>')
 
 
 def tenant_form(tenant=None, values=None):

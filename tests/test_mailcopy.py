@@ -235,11 +235,13 @@ class Web(Base):
 
     def test_stop_and_restart_without_duplicates(self):
         self.call("/new", JOB)
+        self.assertIn("Start copying", self.call("/")[1])
         self.call("/job/1/copy", {})
         wait_for(lambda: state.imports > 40)
         self.assertIn("In progress (1)", self.call("/")[1])
         self.call("/job/1/stop", {})
         wait_for(lambda: self.status() == "stopped")
+        self.assertIn("Resume copying", self.call("/")[1])
         self.call("/job/1/copy", {})
         wait_for(lambda: state.imports > 120)
         self.runner.close()                 # as when the container stops
@@ -247,7 +249,7 @@ class Web(Base):
         self.start()                        # the new container resumes on its own
         wait_for(lambda: self.status() == "done")
         self.assert_same()
-        self.assertIn("Folders", self.call("/job/1")[1])
+        self.assertIn("Copy new items", self.call("/job/1")[1])
 
     def test_same_mailbox_never_twice(self):
         self.call("/new", JOB)

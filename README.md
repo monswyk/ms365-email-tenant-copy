@@ -148,18 +148,21 @@ Nobody has to sign in to individual mailboxes. Access works through the app.
 1. In the old mailbox, create a folder `Test` with a subfolder and copy one message into each.
 2. Under **Mailboxes**, select tenant and mailbox for source and target, for example `info@example.com` in
    `t1.onmicrosoft.com` to `info@t2.onmicrosoft.com` in `t2.onmicrosoft.com`.
-3. Select `Test` in *Only this folder* and click **Add**. The field suggests the folders of the source mailbox as soon as a
+3. Select `Test` in *Only this folder* and click **Add to list**. The field suggests the folders of the source mailbox as soon as a
    mailbox is selected. Subfolders are written with a slash, for example `Inbox/Customers`.
-4. Click **Copy** and wait for *Done*.
+4. Click **Start copying** and wait for *Done*.
 5. Open the new mailbox in Outlook on the web and check both folders and messages.
 
 ## 6. Copy the whole mailbox
 
 1. Add the same source and target again and leave *Only this folder* empty. The test folder is not copied twice.
-2. **Check** shows the number of items, the size and the estimated duration without copying anything.
-3. **Copy** starts the job. You can close the page.
+2. **Count items only** shows the number of items, the size and the estimated duration without copying anything.
+3. **Start copying** starts the job. You can close the page.
 4. **Folders and errors** shows the progress per folder and the list of errors, also as CSV.
-5. Shortly before the switch, click **Continue copying** to transfer what is new or missing.
+5. Shortly before the switch, click **Copy new items** to transfer what has arrived since. Nothing is copied twice.
+
+The button changes with the state of the job: **Resume copying** after a stop or failure, **Copy missing items** if single
+items could not be copied.
 
 ## Moving instead of copying
 
@@ -227,7 +230,7 @@ This rebuilds the image from the current `main` branch. Running jobs resume on t
 | `unauthorized_client` (AADSTS700016) | Consent has not been granted in this tenant (step 4), or the application ID is wrong |
 | `Consent missing for: …` | Wait a few minutes after granting consent, see the note in step 4. Otherwise add the permission in Entra (step 2.4) and grant consent again |
 | `HTTP 404` for a mailbox | The address is wrong or the user has no Exchange Online mailbox |
-| Some items were not copied | Click **Continue copying** to retry. The reason is listed under **Folders and errors**. |
+| Some items were not copied | Click **Copy missing items** to retry. The reason is listed under **Folders and errors**. |
 
 Container log: `docker compose logs`
 
