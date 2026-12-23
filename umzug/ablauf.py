@@ -6,11 +6,11 @@ from . import kern
 from .speicher import Melder, jetzt
 
 
-def ausfuehren(einst, speicher, a, stopp):
+def ausfuehren(speicher, a, stopp):
     """Führt einen Auftrag aus und liefert (status, meldung)."""
     melder = Melder(speicher, a["id"])
     try:
-        quelle, ziel = kern.verbinden(einst, a["quelle"], a["ziel"], stopp)
+        quelle, ziel = kern.verbinden(speicher, a["quelle"], a["ziel"], stopp)
         if a["aktion"] == "pruefen":
             kern.pruefen(quelle, melder, a["nur_ordner"], a["ohne_papierkorb"])
             return "geprueft", ""
@@ -72,7 +72,7 @@ class Ablauf:
                 faden.start()
 
     def _lauf(self, a, stopp):
-        status, meldung = ausfuehren(self.einst, self.s, a, stopp)
+        status, meldung = ausfuehren(self.s, a, stopp)
         with self.sperre:
             if status == "angehalten" and self.ende:
                 status = "wartet"

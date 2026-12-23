@@ -3,6 +3,7 @@
 Nutzt die Mailbox-Import/Export-Schnittstelle von Microsoft Graph (v1.0).
 Das Quellpostfach wird ausschliesslich gelesen.
 """
+import base64
 import collections
 import datetime as dt
 import http.client
@@ -344,9 +345,33 @@ def exportiere_paket(quelle, paket):
         return export
 
 
-def verbinden(einst, quelle, ziel, stopp):
-    q = Postfach(Tenant(einst.alt_tenant, einst.app_id, einst.geheimnis), quelle, True, stopp)
-    z = Postfach(Tenant(einst.neu_tenant, einst.app_id, einst.geheimnis), ziel, False, stopp)
+def anmeldung(zeile):
+    return Tenant(zeile["tenant_id"], zeile["app_id"], zeile["geheimnis"])
+
+
+def verbinden(speicher, quelle, ziel, stopp):
+    zeilen = []
+    for adresse in (quelle, ziel):
+        z = speicher.tenant_fuer(adresse)
+        if z is None:
+            raise GraphFehler(0, "Einstellungen", f"Für die Domäne von {adresse} ist nichts hinterlegt")
+        zeilen.append(z)
+    q = Postfach(anmeldung(zeilen[0]), quelle, True, stopp)
+    z = Postfach(anmeldung(zeilen[1]), ziel, False, stopp)
     if q.id == z.id:
         raise GraphFehler(0, "Postfach", "Quelle und Ziel sind dasselbe Postfach")
     return q, z
+
+
+RECHTE = {"MailboxItem.ImportExport.All", "MailboxItem.Read.All", "MailboxFolder.ReadWrite.All", "User.Read.All"}
+
+
+def zugang_pruefen(zeile):
+    """Meldet die App am Tenant an und vergleicht die erteilten Rechte. '' = alles in Ordnung."""
+    try:
+        token = anmeldung(zeile).kopf()["Authorization"].split(".")[1]
+        rechte = set(json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))).get("roles", []))
+    except GraphFehler as f:
+        return str(f)
+    fehlt = sorted(RECHTE - rechte)
+    return "Zustimmung fehlt für: " + ", ".join(fehlt) if fehlt else ""

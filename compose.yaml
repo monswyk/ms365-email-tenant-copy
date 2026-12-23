@@ -10,10 +10,6 @@ services:
     volumes:
       - ${DATEN_ORDNER:?fehlt}:/daten
     environment:
-      APP_ID: ${APP_ID:?fehlt}
-      APP_GEHEIMNIS: ${APP_GEHEIMNIS:?fehlt}
-      ALT_TENANT: ${ALT_TENANT:?fehlt}
-      NEU_TENANT: ${NEU_TENANT:?fehlt}
       WEB_PASSWORT: ${WEB_PASSWORT:?fehlt}
       PARALLEL_POSTFAECHER: ${PARALLEL_POSTFAECHER:-0}
     labels:

@@ -12,34 +12,17 @@ Microsoft-365-Tenant in einen anderen. Auch Shared Mailboxes. Ohne Zusatzlizenz.
 **Stand:** gegen einen nachgebauten Graph-Server getestet, noch nicht gegen echte Tenants. Vor dem ersten echten Postfach mit einem
 Testordner prüfen.
 
-## 1. App in Entra anlegen (neuer Tenant)
+## 1. Container einrichten (nur Betreiber)
 
-1. App-Registrierungen → Neue Registrierung. Name: `ms365-email-tenant-copy-macos`. Kontotypen: mehrere Organisationen. Umleitungs-URI: Web, `https://office.com`.
-2. API-Berechtigungen → Microsoft Graph → **Anwendungsberechtigungen**: `MailboxItem.ImportExport.All`,
-   `MailboxItem.Read.All`, `MailboxFolder.ReadWrite.All`, `User.Read.All`. Administratorzustimmung erteilen.
-3. Zertifikate & Geheimnisse → Clientgeheimnis erstellen, den **Wert** notieren.
-4. Im alten Tenant als Administrator zustimmen:
-   `https://login.microsoftonline.com/ALTER-TENANT/adminconsent?client_id=APP-ID&redirect_uri=https://office.com`
-
-Die App erreicht **alle** Postfächer beider Tenants. Nach dem Umzug in beiden Tenants löschen.
-
-## 2. Einstellungen (`.env`)
-
-Vorlage: `.env.beispiel`. Die ausgefüllte `.env` nie einchecken.
+`.env` nach Vorlage `.env.beispiel`. Sie enthält keine Tenant-Daten und geht nur den Betreiber etwas an.
 
 | Variable | Bedeutung |
 |---|---|
-| `APP_ID` | Anwendungs-ID (Client) der App |
-| `APP_GEHEIMNIS` | Wert des Clientgeheimnisses, nicht dessen ID |
-| `ALT_TENANT` | Domain oder ID des alten Tenants |
-| `NEU_TENANT` | Domain oder ID des neuen Tenants |
 | `WEB_PASSWORT` | Kennwort der Weboberfläche, Benutzername ist `admin` |
 | `PARALLEL_POSTFAECHER` | Obergrenze gleichzeitiger Postfächer, `0` = unbegrenzt |
 | `DATEN_ORDNER` | Ordner auf dem Host für `stand.sqlite`, muss `99:100` gehören |
 
-Zieht die Domain in `ALT_TENANT` später in den neuen Tenant um, hier vorher auf die Tenant-ID wechseln.
-
-## 3. Starten
+## 2. Starten
 
 Es werden nur `compose.yaml` und `.env` gebraucht. Compose baut das Image direkt aus diesem Repository (`main`).
 
@@ -56,7 +39,31 @@ docker compose up -d
 
 **Aktualisieren:** `docker compose build --no-cache && docker compose up -d`. Laufende Aufträge machen danach von selbst weiter.
 
-## 4. Bedienen
+## 3. App in Entra anlegen
+
+1. Im neuen Tenant: App-Registrierungen → Neue Registrierung. Name: `ms365-email-tenant-copy-macos`. Kontotypen: mehrere
+   Organisationen. Umleitungs-URI: Web, `https://office.com`.
+2. API-Berechtigungen → Microsoft Graph → **Anwendungsberechtigungen**: `MailboxItem.ImportExport.All`,
+   `MailboxItem.Read.All`, `MailboxFolder.ReadWrite.All`, `User.Read.All`.
+3. Zertifikate & Geheimnisse → Clientgeheimnis erstellen, den **Wert** notieren.
+
+Die App erreicht **alle** Postfächer beider Tenants. Nach dem Umzug in beiden Tenants löschen.
+
+## 4. Einstellungen in der Weboberfläche
+
+`http://RECHNER:8095/einstellungen` öffnen und je Tenant einen Eintrag anlegen: Domänen, Verzeichnis-ID, Anwendungs-ID
+und Clientgeheimnis. Anwendungs-ID und Geheimnis sind für beide Tenants gleich, wenn dieselbe App verwendet wird.
+Über die Domäne einer Adresse findet das Programm den passenden Tenant.
+
+1. **Administratorzustimmung erteilen** öffnen und als Administrator des jeweiligen Tenants zustimmen.
+2. **Zugang prüfen** meldet, ob die Anmeldung klappt und alle Rechte vorhanden sind.
+
+Als Verzeichnis-ID die GUID nehmen, nicht die Domain. Zieht eine Domain in den anderen Tenant um, sie beim alten Eintrag
+entfernen, beim neuen eintragen und die alten Postfächer über ihre `onmicrosoft.com`-Adresse ansprechen.
+
+Geheimnisse liegen unverschlüsselt in `stand.sqlite` (nur für den Dienst lesbar) und werden nie wieder angezeigt.
+
+## 5. Bedienen
 
 `http://RECHNER:8095` öffnen.
 
@@ -67,19 +74,18 @@ docker compose up -d
 5. Kurz vor der Umstellung **Weiter kopieren**: holt nur, was fehlt oder neu ist.
 
 Die Seite spricht nur HTTP: im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen. Alle Benutzer
-teilen sich ein Kennwort und eine Liste. Wer das Kennwort kennt, kann jedes Postfach der beiden Tenants kopieren.
+teilen sich ein Kennwort und eine Liste. Wer das Kennwort kennt, kann jedes Postfach der hinterlegten
+Tenants kopieren und die Einstellungen ändern.
 
 ### Ohne Docker (macOS, Linux, Python ab 3.9)
 
 ```sh
 git clone https://github.com/monswyk/ms365-email-tenant-copy-macos.git
 cd ms365-email-tenant-copy-macos
-export APP_ID=... ALT_TENANT=... NEU_TENANT=...
-python3 -m umzug pruefen  --quelle alt@example.com --ziel neu@example.onmicrosoft.com
-python3 -m umzug kopieren --quelle alt@example.com --ziel neu@example.onmicrosoft.com --ordner Test
+WEB_PASSWORT=... python3 -m umzug
 ```
 
-Das Geheimnis wird abgefragt. Der Kopierstand liegt in `~/ms365-email-tenant-copy-macos`, änderbar mit `DATEN`.
+Danach `http://localhost:8095`. Die Daten liegen in `~/ms365-email-tenant-copy-macos`, änderbar mit `DATEN`.
 
 ## Gut zu wissen
 
