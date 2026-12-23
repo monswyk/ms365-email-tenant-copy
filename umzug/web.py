@@ -24,7 +24,7 @@ p{margin:0 0 8px}.ne{color:var(--ne)}.ro{color:var(--ro)}a{color:var(--ak)}
 .k{background:var(--fl);border:1px solid var(--li);border-radius:8px;padding:16px;margin-bottom:12px}
 .z{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.z>.w{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 label{display:block;flex:1 1 240px}label.c{display:flex;gap:8px;align-items:center}
-nav{display:flex;gap:16px}code{overflow-wrap:anywhere}summary{cursor:pointer;margin:12px 0}
+nav{display:flex;gap:16px}footer{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:48px;padding-top:16px;border-top:1px solid var(--li);color:var(--ne);font-size:14px}code{overflow-wrap:anywhere}summary{cursor:pointer;margin:12px 0}
 input:not([type=checkbox]){width:100%;font:inherit;padding:8px;border:1px solid var(--li);border-radius:6px;background:var(--bg);color:inherit}
 button{font:inherit;min-height:40px;padding:0 14px;border-radius:6px;border:1px solid var(--li);background:var(--fl);color:inherit;cursor:pointer}
 button.h{background:var(--ak);border-color:var(--ak);color:var(--fl);font-weight:600}form.i{display:inline}
@@ -81,11 +81,15 @@ def karte(a, link=True):
             f'{f"""<a href="/auftrag/{nr}">Ordner und Fehler</a>""" if link else ""}</div></div>')
 
 
+FUSS = """<footer><span>Monswyk AG</span><a href="https://www.monswyk.com" target="_blank" rel="noopener">monswyk.com</a>
+<a href="https://github.com/monswyk/ms365-email-tenant-copy-macos/blob/main/LICENSE" target="_blank" rel="noopener">MIT-Lizenz</a></footer>"""
+
+
 def seite(teil, rest="", nachladen=True):
     return (f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             f'<title>ms365-email-tenant-copy-macos</title><style>{STIL}</style><main><h1>ms365-email-tenant-copy-macos</h1>'
             f'<nav><a href="/">Postfächer</a><a href="/einstellungen">Einstellungen</a></nav>'
-            f'{f"""<div class="g"><div>{rest}</div><div id="teil">{teil}</div></div>""" if rest else f"""<div id="teil">{teil}</div>"""}</main>{f"<script>{SKRIPT}</script>" if nachladen else ""}</html>')
+            f'{f"""<div class="g"><div>{rest}</div><div id="teil">{teil}</div></div>""" if rest else f"""<div id="teil">{teil}</div>"""}{FUSS}</main>{f"<script>{SKRIPT}</script>" if nachladen else ""}</html>')
 
 
 def tenant_formular(t=None, werte=None):
