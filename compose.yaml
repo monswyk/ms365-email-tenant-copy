@@ -9,9 +9,11 @@ services:
     ports:
       - "8095:8095"
     volumes:
-      - ${DATEN_ORDNER:?fehlt}:/daten
+      - data:/data
     environment:
-      WEB_PASSWORT: ${WEB_PASSWORT:?fehlt}
-      PARALLEL_POSTFAECHER: ${PARALLEL_POSTFAECHER:-0}
-    labels:
-      net.unraid.docker.webui: "http://[IP]:[PORT:8095]/"
+      WEB_PASSWORD: ${WEB_PASSWORD:?is missing}
+      MAX_PARALLEL_MAILBOXES: ${MAX_PARALLEL_MAILBOXES:-0}
+      TZ: ${TZ:-UTC}
+
+volumes:
+  data:

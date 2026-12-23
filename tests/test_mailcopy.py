@@ -1,0 +1,203 @@
+import base64
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from mailcopy import core, runner, web
+from mailcopy.store import Store
+from tests.fake_graph import reset, state
+
+APP = "11111111-2222-3333-4444-555555555555"
+TENANTS = {"source_tenant": 1, "target_tenant": 2}
+JOB = {**TENANTS, "source": "a@old.example", "target": "a@new.example"}
+
+
+def new_store(directory):
+    store = Store(directory)
+    if not store.tenants():
+        store.save_tenant(None, "old.onmicrosoft.com", APP, "x")
+        store.save_tenant(None, "new.onmicrosoft.com", APP, "x")
+    return store
+
+
+def wait_for(condition, seconds=20):
+    end = time.time() + seconds
+    while not condition():
+        assert time.time() < end, "timed out"
+        time.sleep(0.02)
+
+
+class Base(unittest.TestCase):
+    def assert_same(self):
+        self.assertEqual(state.boxes["old"].tree(), state.boxes["new"].tree())
+
+
+class Copying(Base):
+    def setUp(self):
+        reset()
+        self.store = new_store(tempfile.mkdtemp())
+
+    def run_job(self, action="copy", folder="", skip_trash=False):
+        self.store.add_job(1, "a@old.example", 2, "a@new.example", folder, skip_trash)
+        job = dict(self.store.read("SELECT * FROM job WHERE only_folder=?", folder)[0], action=action)
+        result = runner.execute(self.store, job, threading.Event())
+        return result, next(j for j in self.store.jobs() if j["id"] == job["id"])
+
+    def test_check_copies_nothing(self):
+        result, job = self.run_job("check")
+        self.assertEqual((result, job["total"], state.imports), (("checked", ""), 309, 0))
+
+    def test_folder_then_everything_then_again(self):
+        self.run_job(folder="Test")
+        self.assertEqual(sum(sum(c.values()) for c in state.boxes["new"].tree().values()), 2)
+        self.assertEqual(self.run_job()[0], ("done", ""))
+        self.assert_same()
+        before = state.imports
+        self.run_job()
+        self.assertEqual(state.imports, before)
+
+    def test_source_is_only_read(self):
+        self.run_job()
+        self.assertTrue(all(m == "GET" or p.endswith("/exportItems") for name, m, p in state.log if name == "old"))
+
+    def test_throttling(self):
+        state.throttled = {3, 9, 10}
+        self.assertEqual(self.run_job()[0], ("done", ""))
+        self.assert_same()
+
+    def test_broken_item_is_reported_and_retried(self):
+        old = state.boxes["old"]
+        inbox = next(fid for fid, f in old.folders.items() if f["wellKnownName"] == "inbox")
+        state.broken = old.items[inbox][30]["id"]
+        result, job = self.run_job()
+        self.assertEqual((result[0], job["errors"], job["done"]), ("done", 1, 308))
+        state.broken = None
+        self.assertEqual(self.run_job()[0], ("done", ""))
+        self.assert_same()
+
+    def test_skip_trash(self):
+        self.assertEqual(self.run_job(skip_trash=True)[1]["total"], 307)
+
+    def test_unknown_folder(self):
+        self.assertEqual(self.run_job(folder="Missing")[0][0], "failed")
+
+    def test_source_safeguard(self):
+        source, _ = core.connect(self.store, JOB, threading.Event())
+        with self.assertRaises(RuntimeError):
+            source.request("POST", source.url + "/folders", {})
+
+    def test_upload_limit(self):
+        before = core.UPLOAD_WINDOW, core.UPLOAD_BYTES
+        core.UPLOAD_WINDOW, core.UPLOAD_BYTES = 1, 100
+        try:
+            throttle, start = core.Throttle(threading.Event()), time.monotonic()
+            for _ in range(3):
+                throttle.wait(60)
+            self.assertGreaterEqual(time.monotonic() - start, 1.9)
+        finally:
+            core.UPLOAD_WINDOW, core.UPLOAD_BYTES = before
+
+
+class Web(Base):
+    def setUp(self):
+        reset(delay=0.02)
+        self.directory = tempfile.mkdtemp()
+        self.start()
+
+    def start(self):
+        self.store = new_store(self.directory)
+        self.runner = runner.Runner(self.store)
+        self.server = web.create_server(self.store, self.runner, "secret", 0, "127.0.0.1")
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, path, form=None, password="secret", **headers):
+        headers["Authorization"] = "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()
+        data = None if form is None else urllib.parse.urlencode(form).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.url + path, data, headers)) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def status(self, job_id=1):
+        return self.store.read("SELECT status FROM job WHERE id=?", job_id)[0][0]
+
+    def test_sign_in_and_foreign_origin(self):
+        self.assertEqual(self.call("/", password="wrong")[0], 401)
+        self.assertEqual(self.call("/health", password="wrong")[0], 200)
+        self.assertEqual(self.call("/new", JOB, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.store.jobs(), [])
+
+    def test_settings(self):
+        form = {"tenant": "T3.onmicrosoft.com", "app_id": APP, "secret": "top-secret"}
+        self.assertEqual(self.call("/settings/new", {**form, "app_id": "nonsense"})[0], 400)
+        self.assertEqual(self.call("/settings/new", {**form, "tenant": "old.onmicrosoft.com"})[0], 400)
+        code, html = self.call("/settings/new", form)
+        self.assertEqual(code, 200)
+        self.assertIn("t3.onmicrosoft.com", html)
+        self.assertNotIn("top-secret", html)
+        self.call("/settings/3", {**form, "secret": ""})
+        self.assertEqual(self.store.tenant(3)["secret"], "top-secret")
+        self.assertIn("all permissions granted", self.call("/settings/3/check", {})[1])
+        state.roles = ["User.Read.All"]
+        self.assertIn("Consent missing for: MailboxFolder", self.call("/settings/3/check", {})[1])
+        self.call("/settings/3/delete", {})
+        self.assertIsNone(self.store.tenant(3))
+
+    def test_mailbox_list(self):
+        self.assertEqual(json.loads(self.call("/settings/1/mailboxes")[1]),
+                         {"mailboxes": ["info@old.example", "support@old.example"]})
+
+    def test_job_form(self):
+        for wrong in ({"source_tenant": ""}, {"target": ""}, {"target_tenant": 1, "target": JOB["source"]}):
+            self.assertEqual(self.call("/new", {**JOB, **wrong})[0], 400)
+        self.assertEqual(self.call("/new", JOB)[0], 200)
+        self.assertEqual(self.call("/new", JOB)[0], 400)                    # already in the list
+        self.assertEqual(self.call("/settings/1/delete", {})[0], 400)       # still in use
+
+    def test_escaping(self):
+        self.call("/new", {**JOB, "source": "<script>@old.example"})
+        self.assertNotIn("<script>@old", self.call("/")[1])
+
+    def test_stop_and_restart_without_duplicates(self):
+        self.call("/new", JOB)
+        self.call("/job/1/copy", {})
+        wait_for(lambda: state.imports > 40)
+        self.assertIn("In progress (1)", self.call("/")[1])
+        self.call("/job/1/stop", {})
+        wait_for(lambda: self.status() == "stopped")
+        self.call("/job/1/copy", {})
+        wait_for(lambda: state.imports > 120)
+        self.runner.close()                 # as when the container stops
+        self.assertEqual(self.status(), "waiting")
+        self.start()                        # the new container resumes on its own
+        wait_for(lambda: self.status() == "done")
+        self.assert_same()
+        self.assertIn("Folders", self.call("/job/1")[1])
+
+    def test_same_mailbox_never_twice(self):
+        self.call("/new", JOB)
+        self.call("/new", {**JOB, "only_folder": "Test"})
+        self.call("/job/1/copy", {})
+        self.call("/job/2/copy", {})
+        self.assertEqual((self.status(1), self.status(2)), ("running", "waiting"))
+        wait_for(lambda: self.status(2) == "done")
+        self.assert_same()
+
+    def test_many_at_once(self):
+        for i in range(6):
+            self.call("/new", {**TENANTS, "source": f"s{i}@old.example", "target": f"t{i}@new.example"})
+            self.call(f"/job/{i + 1}/check", {})
+        wait_for(lambda: all(self.status(i + 1) == "checked" for i in range(6)))
+
+
+if __name__ == "__main__":
+    unittest.main()

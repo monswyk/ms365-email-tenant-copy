@@ -1,5 +1,5 @@
 .env
-daten/
+data/
 *.sqlite*
 __pycache__/
 .DS_Store

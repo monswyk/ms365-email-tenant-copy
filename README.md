@@ -1,185 +1,180 @@
 # ms365-email-tenant-copy-macos
 
-Kopiert Exchange-Online-Postfächer samt Ordnern, Kalendern, Kontakten und Aufgaben von einem
-Microsoft-365-Tenant in einen anderen. Auch Shared Mailboxes. Ohne Zusatzlizenz.
+Copies Exchange Online mailboxes from one Microsoft 365 tenant to another, including folders, calendars, contacts and
+tasks. Works for user and shared mailboxes. No additional Microsoft license required.
 
-- Das alte Postfach wird nur gelesen, nie verändert.
-- Beliebig viele Postfächer gleichzeitig, aber nie zwei Aufträge auf demselben Postfach.
-- Nach Abbruch oder Neustart geht es dort weiter, wo es aufgehört hat.
-- Ein weiterer Lauf holt nur, was neu dazugekommen ist.
-- Nur Python-Standardbibliothek und SQLite.
+- The source mailbox is only read, never changed.
+- Any number of mailboxes at the same time, but never two jobs on the same mailbox.
+- Resumes where it left off after a stop or restart.
+- Running it again copies only what is new or missing.
+- Python standard library and SQLite only.
 
-**Stand:** automatische Tests gegen einen nachgebauten Graph-Server. Gegen echte Tenants noch nicht getestet, deshalb
-zuerst mit einem Testordner beginnen (Schritt 5).
+> **Status:** covered by automated tests against an imitation of Microsoft Graph. Not yet tested against real tenants, so
+> start with a test folder (step 5).
 
-## Voraussetzungen
+## Requirements
 
-- Ein Docker-Host mit Internetzugang (Unraid, Linux) **oder** ein Rechner mit Python ab 3.9
-- In beiden Tenants ein Konto mit der Rolle **Globaler Administrator**
-- Die Zielpostfächer sind im neuen Tenant vorhanden und gross genug. Freigegebene Postfächer legt man im
-  Microsoft 365 Admin Center unter «Teams und Gruppen → Freigegebene Postfächer» an.
+- Docker with Docker Compose and internet access
+- An account with the **Global Administrator** role in both tenants
+- The target mailboxes already exist in the new tenant and are large enough. Create shared mailboxes in the Microsoft 365
+  admin center under *Teams & groups → Shared mailboxes*.
 
-Entra ID ist in jedem Microsoft-365-Tenant enthalten, eine Zusatzlizenz ist nicht nötig.
+Microsoft Entra ID is part of every Microsoft 365 tenant. The free edition is sufficient.
 
-## 1. Container starten
-
-### Unraid mit Compose Manager
-
-1. Im Terminal den Datenordner anlegen:
-
-   ```sh
-   mkdir -p /mnt/user/appdata/ms365-email-tenant-copy-macos
-   chown 99:100 /mnt/user/appdata/ms365-email-tenant-copy-macos
-   ```
-
-2. Docker → Compose → **Add New Stack**, Name `ms365-email-tenant-copy-macos`.
-3. Beim Stack auf das Zahnrad → **Edit Stack** → **Compose File**: Inhalt von [`compose.yaml`](compose.yaml) einfügen, speichern.
-4. Zahnrad → **Edit Stack** → **Env File**: diese drei Zeilen einfügen, eigenes Kennwort zwischen die Hochkommas setzen, speichern.
-
-   ```sh
-   WEB_PASSWORT='hier-ein-langes-kennwort'
-   PARALLEL_POSTFAECHER=0
-   DATEN_ORDNER=/mnt/user/appdata/ms365-email-tenant-copy-macos
-   ```
-
-5. **Compose Up**. Das Image wird direkt aus diesem Repository gebaut, ein Klon ist nicht nötig.
-
-### Anderer Docker-Host
+## 1. Start the container
 
 ```sh
-mkdir -p ms365-email-tenant-copy-macos/daten && cd ms365-email-tenant-copy-macos
-sudo chown 99:100 daten
+mkdir ms365-email-tenant-copy-macos
+cd ms365-email-tenant-copy-macos
 curl -O https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/compose.yaml
-curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/.env.beispiel
-# .env bearbeiten: WEB_PASSWORT setzen
+curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/.env.example
+```
+
+Open `.env` and set a password for the web interface:
+
+| Variable | Meaning |
+|---|---|
+| `WEB_PASSWORD` | Password for the web interface. Keep the single quotes, do not use a single quote in the password. |
+| `MAX_PARALLEL_MAILBOXES` | Maximum number of mailboxes at the same time, `0` = unlimited |
+| `TZ` | Time zone for displayed times, for example `Europe/Zurich` |
+
+Then start it. The image is built from this repository, no clone is needed:
+
+```sh
 docker compose up -d
 ```
 
-### Ohne Docker (macOS, Linux)
+Open <http://localhost:8095>, or use the name of the Docker host instead of `localhost`. Sign in as `admin` with your
+password. The page shows *Copy a mailbox*.
 
-```sh
-git clone https://github.com/monswyk/ms365-email-tenant-copy-macos.git
-cd ms365-email-tenant-copy-macos
-WEB_PASSWORT='hier-ein-langes-kennwort' python3 -m umzug
-```
+## 2. Register the app in Microsoft Entra
 
-Die Daten liegen in `~/ms365-email-tenant-copy-macos`, änderbar mit der Variable `DATEN`. Der Rechner darf während des
-Kopierens nicht in den Ruhezustand gehen.
+Do this once, in the **new** tenant. The old tenant only grants consent later.
 
-### Einstellungen in der `.env`
-
-Nur für den Betreiber. Tenants und Geheimnisse stehen nicht hier, sondern werden in der Weboberfläche eingegeben.
-
-| Variable | Bedeutung |
-|---|---|
-| `WEB_PASSWORT` | Kennwort der Weboberfläche. Ein Hochkomma darf nicht darin vorkommen. |
-| `PARALLEL_POSTFAECHER` | Obergrenze gleichzeitiger Postfächer, `0` = unbegrenzt |
-| `DATEN_ORDNER` | Ordner auf dem Host für die Datenbank, muss `99:100` gehören |
-
-**Prüfen:** `http://RECHNER:8095` öffnen, Benutzer `admin`, Kennwort aus der `.env`. Es erscheint «Postfach kopieren».
-
-## 2. App in Entra anlegen
-
-Nur einmal, im **neuen** Tenant. Im alten wird der App später nur zugestimmt.
-
-1. <https://entra.microsoft.com> als Administrator des neuen Tenants öffnen.
-2. **App-Registrierungen → Neue Registrierung**
+1. Open <https://entra.microsoft.com> as an administrator of the new tenant.
+2. Go to **App registrations → New registration**.
    - Name: `ms365-email-tenant-copy-macos`
-   - Unterstützte Kontotypen: **mehrere Entra-ID-Mandanten** (je nach Portalversion «Konten in einem beliebigen Organisationsverzeichnis»)
-   - Umleitungs-URI: Plattform **Web**, Wert `https://office.com`
-   - **Registrieren**
-3. Auf der Übersicht die **Anwendungs-ID (Client)** notieren.
-4. **API-Berechtigungen → Berechtigung hinzufügen → Microsoft Graph → Anwendungsberechtigungen** (nicht «Delegierte»), diese vier anhaken und hinzufügen:
+   - Supported account types: **Multiple Entra ID tenants** (older portal versions: *Accounts in any organizational directory*)
+   - Redirect URI: platform **Web**, value `https://office.com`
+   - Click **Register**.
+3. Copy the **Application (client) ID** from the overview page.
+4. Go to **API permissions → Add a permission → Microsoft Graph → Application permissions** (not *Delegated permissions*)
+   and add these four:
    - `MailboxItem.ImportExport.All`
    - `MailboxItem.Read.All`
    - `MailboxFolder.ReadWrite.All`
    - `User.Read.All`
-5. **Zertifikate & Geheimnisse → Neuer geheimer Clientschlüssel**. Sofort den **Wert** kopieren, er wird nur einmal
-   angezeigt. Die «Geheimnis-ID» daneben wird nicht gebraucht.
+5. Go to **Certificates & secrets → New client secret**. Copy the **Value** right away, it is shown only once. The
+   *Secret ID* next to it is not needed.
 
-## 3. Tenants hinterlegen
+## 3. Add both tenants
 
-In der Weboberfläche auf **Einstellungen**. Für den alten und für den neuen Tenant je einen Eintrag:
+In the web interface, open **Settings** and add one entry per tenant:
 
-| Feld | Tenant 1 (alt) | Tenant 2 (neu) |
+| Field | Tenant 1 (old) | Tenant 2 (new) |
 |---|---|---|
 | Tenant | `t1.onmicrosoft.com` | `t2.onmicrosoft.com` |
-| Anwendungs-ID | aus Schritt 2 | dieselbe |
-| Clientgeheimnis | Wert aus Schritt 2 | derselbe |
+| Application (client) ID | from step 2 | the same |
+| Client secret | value from step 2 | the same |
 
-Den `onmicrosoft.com`-Namen zeigt das Microsoft 365 Admin Center unter «Einstellungen → Domänen». Zugeordnete eigene
-Domänen spielen keine Rolle.
+The `onmicrosoft.com` name is listed in the Microsoft 365 admin center under *Settings → Domains*. Custom domains do not
+matter here.
 
-## 4. Zustimmen und prüfen
+## 4. Grant consent and check access
 
-Für **beide** Einträge:
+For **both** entries:
 
-1. Den Link **Administratorzustimmung erteilen** kopieren, in einem privaten Fenster öffnen, als Globaler Administrator
-   **dieses** Tenants anmelden und die vier Rechte bestätigen. Danach erscheint office.com, das ist richtig.
-2. **Zugang prüfen** klicken. Erwartet: «Zugang geprüft, alle Rechte vorhanden.» Direkt nach der Zustimmung kann es
-   einige Minuten dauern.
+1. Copy the link **Grant admin consent** and open it in a private browser window. Sign in as a Global Administrator of
+   **that** tenant and accept the four permissions. You end up on office.com, which is expected.
+2. Click **Check access**. Expected result: *Access checked, all permissions granted.* It can take a few minutes after
+   granting consent.
 
-An einzelnen Postfächern muss sich niemand anmelden, der Zugriff läuft über die App.
+Nobody has to sign in to individual mailboxes. Access works through the app.
 
-## 5. Mit einem Testordner beginnen
+## 5. Start with a test folder
 
-1. Im alten Postfach einen Ordner `Test` mit einem Unterordner anlegen und in beide je eine Mail kopieren.
-2. Unter **Postfächer** Quelle und Ziel wählen, jeweils Tenant und Postfach. Bei «Nur dieser Ordner» `Test` eintragen,
-   **Hinzufügen**. Beispiel: `info@example.com` aus `t1.onmicrosoft.com` nach `info@t2.onmicrosoft.com` in
-   `t2.onmicrosoft.com`. Unterordner schreibt man mit Schrägstrich, z. B. `Posteingang/Kunden`.
-3. **Kopieren** klicken und warten, bis «Fertig» erscheint.
-4. In Outlook im Web beim neuen Postfach prüfen, ob beide Ordner mit ihren Mails da sind.
+1. In the old mailbox, create a folder `Test` with a subfolder and copy one message into each.
+2. Under **Mailboxes**, select tenant and mailbox for source and target, for example `info@example.com` in
+   `t1.onmicrosoft.com` to `info@t2.onmicrosoft.com` in `t2.onmicrosoft.com`.
+3. Enter `Test` in *Only this folder* and click **Add**. Separate subfolders with a slash, for example `Inbox/Customers`.
+   Use the folder names as they appear in the mailbox.
+4. Click **Copy** and wait for *Done*.
+5. Open the new mailbox in Outlook on the web and check both folders and messages.
 
-## 6. Ganzes Postfach kopieren
+## 6. Copy the whole mailbox
 
-1. Dasselbe Quell- und Zielpostfach noch einmal hinzufügen, «Nur dieser Ordner» leer lassen. Der Testordner wird nicht
-   doppelt kopiert.
-2. **Prüfen** zeigt Anzahl, Grösse und geschätzte Dauer, ohne zu kopieren.
-3. **Kopieren** startet. Die Seite kann geschlossen werden.
-4. «Ordner und Fehler» zeigt den Stand je Ordner und die Fehlerliste, auch als CSV.
-5. Kurz vor der Umstellung **Weiter kopieren**: holt nur, was fehlt oder neu ist.
+1. Add the same source and target again and leave *Only this folder* empty. The test folder is not copied twice.
+2. **Check** shows the number of items, the size and the estimated duration without copying anything.
+3. **Copy** starts the job. You can close the page.
+4. **Folders and errors** shows the progress per folder and the list of errors, also as CSV.
+5. Shortly before the switch, click **Continue copying** to transfer what is new or missing.
 
-## 7. Aufräumen
+## 7. Clean up
 
-Wenn alle Postfächer geprüft sind: die App im neuen Tenant unter «App-Registrierungen» und im alten unter
-«Unternehmensanwendungen» löschen, dann den Container und den Datenordner entfernen.
+Once all mailboxes are verified:
 
-## Aktualisieren
+1. Delete the app in the new tenant under *App registrations* and in the old tenant under *Enterprise applications*.
+2. Remove the container and its data: `docker compose down --volumes`
 
-**Compose Up** erneut ausführen (`docker compose up -d`). Das Image wird dabei aus dem aktuellen `main` neu gebaut.
-Laufende Aufträge machen danach von selbst weiter.
+## Update
 
-## Sicherheit
+```sh
+docker compose up -d
+```
 
-- Die App erreicht **alle** Postfächer beider Tenants. Wer das Web-Kennwort kennt, kann jedes davon kopieren und die
-  Einstellungen ändern.
-- Alle Benutzer teilen sich ein Kennwort und eine Liste.
-- Die Seite spricht nur HTTP: im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen.
-- Geheimnisse liegen unverschlüsselt in `stand.sqlite` (nur für den Dienst lesbar) und werden nie wieder angezeigt.
+This rebuilds the image from the current `main` branch. Running jobs resume on their own.
 
-## Wenn etwas nicht klappt
+## Good to know
 
-| Meldung | Ursache und Abhilfe |
+- **Duration:** Exchange allows uploads of 150 MB per 5 minutes and mailbox, in practice about 1.2 GB per hour. A faster
+  computer does not help. Several mailboxes run in parallel without slowing each other down.
+- **Progress database:** `state.sqlite` in the Docker volume `data`. If it is lost, everything is copied again and exists
+  twice in the target.
+- **Duplicates** can also occur when messages are moved in the source after they were copied, or for single items if the
+  computer crashes during a transfer. Messages you copied by hand are not recognized.
+- **Changes** to items that were already copied (read, deleted, rescheduled) are not transferred.
+- **Not included:** online archive, inbox rules, signatures, mailbox permissions.
+
+## Security
+
+- The app can access **all** mailboxes in both tenants. Anyone who knows the web password can copy any of them and change
+  the settings.
+- All users share one password and one list.
+- The web interface uses plain HTTP. Keep it on your internal network or put it behind a reverse proxy with TLS.
+- Client secrets are stored unencrypted in `state.sqlite`, readable only by the service, and are never displayed again.
+
+## Troubleshooting
+
+| Message | Cause and solution |
 |---|---|
-| `Datenordner … nicht beschreibbar` im Container-Log | `chown 99:100` auf den Datenordner fehlt (Schritt 1) |
-| `… fehlt` bei Compose Up | `.env` ist leer oder nicht gespeichert |
-| `invalid_client` (AADSTS7000215) | Geheimnis-ID statt Wert eingetragen |
-| `unauthorized_client` (AADSTS700016) | In diesem Tenant wurde noch nicht zugestimmt (Schritt 4), oder die Anwendungs-ID stimmt nicht |
-| `Zustimmung fehlt für: …` | Recht in Entra ergänzen (Schritt 2.4), danach erneut zustimmen |
-| `HTTP 404` bei einem Postfach | Adresse falsch, oder der Benutzer hat kein Exchange-Online-Postfach |
-| Einzelne Elemente fehlen | «Weiter kopieren» versucht sie erneut. Der Grund steht unter «Ordner und Fehler». |
+| `WEB_PASSWORD is missing a value` | `.env` is missing or the password is empty |
+| `invalid_client` (AADSTS7000215) | The secret ID was entered instead of the value |
+| `unauthorized_client` (AADSTS700016) | Consent has not been granted in this tenant (step 4), or the application ID is wrong |
+| `Consent missing for: …` | Add the permission in Entra (step 2.4) and grant consent again |
+| `HTTP 404` for a mailbox | The address is wrong or the user has no Exchange Online mailbox |
+| Some items were not copied | Click **Continue copying** to retry. The reason is listed under **Folders and errors**. |
 
-## Gut zu wissen
+Container log: `docker compose logs`
 
-- **Dauer:** Exchange erlaubt 150 MB Upload je 5 Minuten und Postfach, praktisch rund 1.2 GB pro Stunde.
-- **Kopierstand:** `stand.sqlite` im Datenordner. Geht sie verloren, wird alles noch einmal kopiert und liegt doppelt im Ziel.
-- **Doppelte** entstehen auch, wenn im alten Postfach nach dem Kopieren Mails verschoben werden, oder für einzelne
-  Elemente bei einem Absturz mitten in der Übertragung.
-- **Änderungen** an schon kopierten Elementen (gelesen, gelöscht, Termin verschoben) werden nicht nachgezogen.
-- **Nicht enthalten:** Online-Archiv, Regeln, Signaturen, Postfachrechte.
+## Run without Docker
 
-## Tests
+Python 3.9 or later on macOS or Linux:
+
+```sh
+git clone https://github.com/monswyk/ms365-email-tenant-copy-macos.git
+cd ms365-email-tenant-copy-macos
+WEB_PASSWORD='your-password' python3 -m mailcopy
+```
+
+Data is stored in `~/ms365-email-tenant-copy-macos-data`. Set `DATA` to change it. The computer must not go to sleep while
+copying.
+
+## Development
 
 ```sh
 python3 -m unittest
 ```
+
+## License
+
+[MIT](LICENSE)
