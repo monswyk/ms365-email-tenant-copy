@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__, core
 
-NAME = "ms365-email-tenant-copy-macos"
+NAME = "ms365-email-tenant-copy"
 STATUS = {"ready": "Ready", "waiting": "Waiting", "running": "Running", "done": "Done",
           "checked": "Counted", "stopped": "Stopped", "failed": "Failed"}
 GB_PER_HOUR = 1.2

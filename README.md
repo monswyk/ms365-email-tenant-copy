@@ -1,4 +1,4 @@
-# ms365-email-tenant-copy-macos
+# ms365-email-tenant-copy
 
 Copies Exchange Online mailboxes from one Microsoft 365 tenant to another, including folders, calendars, contacts and
 tasks. Works for user and shared mailboxes. No additional Microsoft license required.
@@ -30,10 +30,10 @@ You need two files in an empty directory: `compose.yaml` and `.env`. Use either 
 **Option A: download them**
 
 ```sh
-mkdir ms365-email-tenant-copy-macos
-cd ms365-email-tenant-copy-macos
-curl -O https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/compose.yaml
-curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/.env.example
+mkdir ms365-email-tenant-copy
+cd ms365-email-tenant-copy
+curl -O https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy/main/compose.yaml
+curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy/main/.env.example
 ```
 
 **Option B: create them yourself**
@@ -42,11 +42,11 @@ curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-m
 
 ```yaml
 services:
-  ms365-email-tenant-copy-macos:
-    build: https://github.com/monswyk/ms365-email-tenant-copy-macos.git#main
-    image: ms365-email-tenant-copy-macos:latest
+  ms365-email-tenant-copy:
+    build: https://github.com/monswyk/ms365-email-tenant-copy.git#main
+    image: ms365-email-tenant-copy:latest
     pull_policy: build
-    container_name: ms365-email-tenant-copy-macos
+    container_name: ms365-email-tenant-copy
     restart: unless-stopped
     stop_grace_period: 60s
     ports:
@@ -94,7 +94,7 @@ app in step 4.
 
 1. Open <https://entra.microsoft.com> as an administrator of the new tenant.
 2. Go to **App registrations → New registration**.
-   - Name: `ms365-email-tenant-copy-macos`
+   - Name: `ms365-email-tenant-copy`
    - Supported account types: select **Multiple Entra ID tenants**, not *Single tenant only*. Otherwise the old tenant
      cannot grant consent. Older portal versions call it *Accounts in any organizational directory (Multitenant)*.
    - Redirect URI: platform **Web**, value `https://office.com`
@@ -141,7 +141,7 @@ For **both** entries:
 > **Note:** Right after granting consent, **Check access** can still report *Consent missing for: …* although everything is
 > correct. Microsoft needs a few minutes to apply the permissions. Wait about 5 minutes and check again. If the message is
 > still there after 10 minutes, open <https://entra.microsoft.com> as an administrator of that tenant, go to **Enterprise
-> applications → ms365-email-tenant-copy-macos → Permissions** and grant admin consent there.
+> applications → ms365-email-tenant-copy → Permissions** and grant admin consent there.
 
 Nobody has to sign in to individual mailboxes. Access works through the app.
 
@@ -261,12 +261,12 @@ Container log: `docker compose logs`
 Python 3.9 or later on macOS or Linux:
 
 ```sh
-git clone https://github.com/monswyk/ms365-email-tenant-copy-macos.git
-cd ms365-email-tenant-copy-macos
+git clone https://github.com/monswyk/ms365-email-tenant-copy.git
+cd ms365-email-tenant-copy
 WEB_PASSWORD='your-password' python3 -m mailcopy
 ```
 
-Data is stored in `~/ms365-email-tenant-copy-macos-data`. Set `DATA` to change it. The computer must not go to sleep while
+Data is stored in `~/ms365-email-tenant-copy-data`. Set `DATA` to change it. The computer must not go to sleep while
 copying.
 
 ## Development

@@ -1,9 +1,9 @@
 services:
-  ms365-email-tenant-copy-macos:
-    build: https://github.com/monswyk/ms365-email-tenant-copy-macos.git#main
-    image: ms365-email-tenant-copy-macos:latest
+  ms365-email-tenant-copy:
+    build: https://github.com/monswyk/ms365-email-tenant-copy.git#main
+    image: ms365-email-tenant-copy:latest
     pull_policy: build
-    container_name: ms365-email-tenant-copy-macos
+    container_name: ms365-email-tenant-copy
     restart: unless-stopped
     stop_grace_period: 60s
     ports:
