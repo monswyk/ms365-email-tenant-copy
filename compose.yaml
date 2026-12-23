@@ -1,0 +1,10 @@
+services:
+  postfach-umzug:
+    build: .
+    image: postfach-umzug
+    container_name: postfach-umzug
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file: .env
+    ports: ["8095:8095"]
+    volumes: ["${DATEN_ORDNER:-./daten}:/daten"]

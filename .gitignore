@@ -1,0 +1,5 @@
+.env
+daten/
+*.sqlite*
+__pycache__/
+.DS_Store
