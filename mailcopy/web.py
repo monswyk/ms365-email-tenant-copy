@@ -48,7 +48,16 @@ l.replaceChildren();h.textContent='';if(!s.value)return;h.textContent='Loading m
 let d;try{d=await(await fetch('/settings/'+chosen+'/mailboxes')).json()}catch(e){d={error:'not reachable'}}
 if(chosen!==s.value)return;if(d.error){h.textContent='List not available: '+d.error;return}
 l.replaceChildren(...d.mailboxes.map(m=>{const o=document.createElement('option');o.value=m;return o}));
-h.textContent=d.mailboxes.length+' addresses found, type to search'};s.addEventListener('change',load);load()}"""
+h.textContent=d.mailboxes.length+' addresses found, type to search'};s.addEventListener('change',load);load()}
+const t=document.querySelector('[name=source_tenant]'),m=document.querySelector('[name=source]');let last='';
+const folders=async()=>{const l=document.getElementById('folder_list'),h=document.querySelector('[data-hint=folder_list]');
+const key=t.value+' '+m.value.trim();if(key===last)return;last=key;l.replaceChildren();h.textContent='';
+if(!t.value||!m.checkValidity())return;h.textContent='Loading folders';let d;
+try{d=await(await fetch('/settings/'+t.value+'/folders?mailbox='+encodeURIComponent(m.value.trim()))).json()}catch(e){d={error:'not reachable'}}
+if(key!==last)return;if(d.error){h.textContent='List not available: '+d.error;return}
+l.replaceChildren(...d.folders.map(f=>{const o=document.createElement('option');o.value=f;return o}));
+h.textContent=d.folders.length+' folders found, type to search'};
+m.addEventListener('change',folders);t.addEventListener('change',folders);folders()"""
 FOOTER = f"""<footer><span>Monswyk AG</span><a href="https://www.monswyk.com" target="_blank" rel="noopener">monswyk.com</a>
 <a href="https://github.com/monswyk/{NAME}/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></footer>"""
 
@@ -130,7 +139,9 @@ def job_form(tenants, values=None, error=""):
     return (f'<h2>Copy a mailbox</h2><p class="muted">You can close this page, copying continues in the background.</p>'
             f'{message}<form class="card" method="post" action="/new">'
             f'{mailbox_fields("source", "Source", tenants, values)}{mailbox_fields("target", "Target", tenants, values)}'
-            f'<label>Only this folder (empty = everything)<input name="only_folder" value="{escape(values.get("only_folder", ""))}"></label>'
+            f'<label>Only this folder (empty = everything)<input name="only_folder" list="folder_list" autocomplete="off" '
+            f'placeholder="Inbox/Customers" value="{escape(values.get("only_folder", ""))}"></label>'
+            f'<datalist id="folder_list"></datalist><p class="muted" data-hint="folder_list"></p>'
             f'<label class="check"><input type="checkbox" name="skip_trash" value="1"'
             f'{" checked" if "skip_trash" in values else ""}>Skip deleted and junk items</label>'
             f'<button class="primary">Add</button></form><script>{SUGGEST}</script>')
@@ -234,7 +245,10 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
                 return self.not_found()
             row_id = int(parts[1])
             if parts[0] == "settings" and parts[2:] == ["mailboxes"]:
-                return self.mailboxes(row_id)
+                return self.listing(row_id, "mailboxes", core.list_addresses)
+            if parts[0] == "settings" and parts[2:] == ["folders"]:
+                address = urllib.parse.parse_qs(url.query).get("mailbox", [""])[0]
+                return self.listing(row_id, "folders", lambda tenant: core.list_folders(tenant, address))
             job = next((j for j in store.jobs() if j["id"] == row_id), None)
             if parts[0] == "job" and job:
                 if parts[2:] == ["errors.csv"]:
@@ -263,10 +277,10 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
                      + tenant_form(values=values))
             self.reply(400 if error else 200, page(html, refresh=False))
 
-        def mailboxes(self, tenant_id):
+        def listing(self, tenant_id, name, load):
             tenant = store.tenant(tenant_id)
             try:
-                result = {"mailboxes": core.list_addresses(tenant)} if tenant else {"error": "unknown tenant"}
+                result = {name: load(tenant)} if tenant else {"error": "unknown tenant"}
             except core.GraphError as e:
                 result = {"error": str(e)}
             self.reply(200, json.dumps(result), "application/json")

@@ -140,8 +140,8 @@ Nobody has to sign in to individual mailboxes. Access works through the app.
 1. In the old mailbox, create a folder `Test` with a subfolder and copy one message into each.
 2. Under **Mailboxes**, select tenant and mailbox for source and target, for example `info@example.com` in
    `t1.onmicrosoft.com` to `info@t2.onmicrosoft.com` in `t2.onmicrosoft.com`.
-3. Enter `Test` in *Only this folder* and click **Add**. Separate subfolders with a slash, for example `Inbox/Customers`.
-   Use the folder names as they appear in the mailbox.
+3. Select `Test` in *Only this folder* and click **Add**. The field suggests the folders of the source mailbox as soon as a
+   mailbox is selected. Subfolders are written with a slash, for example `Inbox/Customers`.
 4. Click **Copy** and wait for *Done*.
 5. Open the new mailbox in Outlook on the web and check both folders and messages.
 

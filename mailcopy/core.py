@@ -10,6 +10,7 @@ import http.client
 import json
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -199,19 +200,26 @@ class Importer:
                 url = self._url(used=url)
 
 
+def comparable(path):
+    """Ignores case, surrounding spaces and different Unicode spellings of umlauts."""
+    return tuple(unicodedata.normalize("NFC", name).casefold().strip() for name in path)
+
+
 def select(source, only_folder="", skip_trash=False):
     """Source folders to walk. Only those with active=True are filled."""
     chosen, skipped = [], []
-    wanted = tuple(only_folder.split("/")) if only_folder else ()
+    # Folder names may contain a slash themselves, so compare the joined paths.
+    wanted = "/".join(comparable(only_folder.split("/"))) if only_folder else ""
     for f in source.folders():
         p = f["path"]
+        joined = "/".join(comparable(p))
         if any(p[:len(s)] == s for s in skipped):
             continue
         if f["known"] in SKIP or (skip_trash and f["known"] in TRASH):
             skipped.append(p)
             continue
-        f["active"] = p[:len(wanted)] == wanted
-        if f["active"] or wanted[:len(p)] == p:
+        f["active"] = not wanted or joined == wanted or joined.startswith(wanted + "/")
+        if f["active"] or wanted.startswith(joined + "/"):
             chosen.append(f)
     if not any(f["active"] for f in chosen):
         raise GraphError(0, "Folder", f'"{only_folder}" not found in the source mailbox')
@@ -366,6 +374,11 @@ def list_addresses(row):
         found.update(u["mail"].lower() for u in a.get("value", []) if u.get("mail"))
         url = a.get("@odata.nextLink")
     return sorted(found)
+
+
+def list_folders(row, address):
+    """Paths of all folders in a mailbox that can be copied."""
+    return [label(f) for f in select(Mailbox(sign_in(row), address, True))]
 
 
 def check_access(row):

@@ -84,6 +84,12 @@ class Copying(Base):
     def test_skip_trash(self):
         self.assertEqual(self.run_job(skip_trash=True)[1]["total"], 307)
 
+    def test_folder_name_with_slash_and_other_case(self):
+        result, job = self.run_job(folder="posteingang/CUSTOMERS/a & b")
+        self.assertEqual((result, job["total"]), (("done", ""), 48))
+        self.assertEqual(self.run_job(), (("done", ""), self.store.jobs()[1]))
+        self.assert_same()
+
     def test_unknown_folder(self):
         self.assertEqual(self.run_job(folder="Missing")[0][0], "failed")
 
@@ -156,6 +162,12 @@ class Web(Base):
     def test_mailbox_list(self):
         self.assertEqual(json.loads(self.call("/settings/1/mailboxes")[1]),
                          {"mailboxes": ["info@old.example", "support@old.example"]})
+
+    def test_folder_list(self):
+        folders = json.loads(self.call("/settings/1/folders?mailbox=a@old.example")[1])["folders"]
+        self.assertIn("Posteingang/Customers/A & B/Deep", folders)
+        self.assertIn("Test/Test2", folders)
+        self.assertFalse({"Outbox", "Search", "Secret"} & set(folders))
 
     def test_job_form(self):
         for wrong in ({"source_tenant": ""}, {"target": ""}, {"target_tenant": 1, "target": JOB["source"]}):
