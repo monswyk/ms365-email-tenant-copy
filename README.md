@@ -98,8 +98,8 @@ app in step 4.
    - Redirect URI: platform **Web**, value `https://office.com`
    - Click **Register**.
 3. Copy the **Application (client) ID** from the overview page.
-4. Go to **API permissions → Add a permission → Microsoft Graph → Application permissions** (not *Delegated permissions*)
-   and add these four:
+4. Go to **API permissions → Add a permission**. On the tab **Microsoft APIs**, click the tile **Microsoft Graph**, then
+   **Application permissions** (not *Delegated permissions*). Search for these four, select them and click **Add permissions**:
    - `MailboxItem.ImportExport.All`
    - `MailboxItem.Read.All`
    - `MailboxFolder.ReadWrite.All`
@@ -126,8 +126,12 @@ For **both** entries:
 
 1. Copy the link **Grant admin consent** and open it in a private browser window. Sign in as a Global Administrator of
    **that** tenant and accept the four permissions. You end up on office.com, which is expected.
-2. Click **Check access**. Expected result: *Access checked, all permissions granted.* It can take a few minutes after
-   granting consent.
+2. Click **Check access**. Expected result: *Access checked, all permissions granted.*
+
+> **Note:** Right after granting consent, **Check access** can still report *Consent missing for: …* although everything is
+> correct. Microsoft needs a few minutes to apply the permissions. Wait about 5 minutes and check again. If the message is
+> still there after 10 minutes, open <https://entra.microsoft.com> as an administrator of that tenant, go to **Enterprise
+> applications → ms365-email-tenant-copy-macos → Permissions** and grant admin consent there.
 
 Nobody has to sign in to individual mailboxes. Access works through the app.
 
@@ -189,8 +193,9 @@ This rebuilds the image from the current `main` branch. Running jobs resume on t
 |---|---|
 | `WEB_PASSWORD is missing a value` | `.env` is missing or the password is empty |
 | `invalid_client` (AADSTS7000215) | The secret ID was entered instead of the value |
+| `missing service principal` (AADSTS7000229) | This tenant does not know the app yet. Grant consent as an administrator of **this** tenant, in a private window (step 4) |
 | `unauthorized_client` (AADSTS700016) | Consent has not been granted in this tenant (step 4), or the application ID is wrong |
-| `Consent missing for: …` | Add the permission in Entra (step 2.4) and grant consent again |
+| `Consent missing for: …` | Wait a few minutes after granting consent, see the note in step 4. Otherwise add the permission in Entra (step 2.4) and grant consent again |
 | `HTTP 404` for a mailbox | The address is wrong or the user has no Exchange Online mailbox |
 | Some items were not copied | Click **Continue copying** to retry. The reason is listed under **Folders and errors**. |
 
