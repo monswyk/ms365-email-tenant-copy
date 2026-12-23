@@ -9,12 +9,12 @@ Microsoft-365-Tenant in einen anderen. Auch Shared Mailboxes. Ohne Zusatzlizenz.
 - Ein weiterer Lauf holt nur, was neu dazugekommen ist.
 - Nur Python-Standardbibliothek und SQLite.
 
-**Stand:** gegen einen nachgebauten Graph-Server getestet. Vor dem ersten echten Postfach mit einem
+**Stand:** gegen einen nachgebauten Graph-Server getestet, noch nicht gegen echte Tenants. Vor dem ersten echten Postfach mit einem
 Testordner prüfen.
 
 ## 1. App in Entra anlegen (neuer Tenant)
 
-1. App-Registrierungen → Neue Registrierung. Kontotypen: mehrere Organisationen. Umleitungs-URI: Web, `https://office.com`.
+1. App-Registrierungen → Neue Registrierung. Name: `ms365-email-tenant-copy-macos`. Kontotypen: mehrere Organisationen. Umleitungs-URI: Web, `https://office.com`.
 2. API-Berechtigungen → Microsoft Graph → **Anwendungsberechtigungen**: `MailboxItem.ImportExport.All`,
    `MailboxItem.Read.All`, `MailboxFolder.ReadWrite.All`, `User.Read.All`. Administratorzustimmung erteilen.
 3. Zertifikate & Geheimnisse → Clientgeheimnis erstellen, den **Wert** notieren.
@@ -23,33 +23,63 @@ Testordner prüfen.
 
 Die App erreicht **alle** Postfächer beider Tenants. Nach dem Umzug in beiden Tenants löschen.
 
-## 2. Starten
+## 2. Einstellungen (`.env`)
 
-Mit Docker:
+Vorlage: `.env.beispiel`. Die ausgefüllte `.env` nie einchecken.
+
+| Variable | Bedeutung |
+|---|---|
+| `APP_ID` | Anwendungs-ID (Client) der App |
+| `APP_GEHEIMNIS` | Wert des Clientgeheimnisses, nicht dessen ID |
+| `ALT_TENANT` | Domain oder ID des alten Tenants |
+| `NEU_TENANT` | Domain oder ID des neuen Tenants |
+| `WEB_PASSWORT` | Kennwort der Weboberfläche, Benutzername ist `admin` |
+| `PARALLEL_POSTFAECHER` | Obergrenze gleichzeitiger Postfächer, `0` = unbegrenzt |
+| `DATEN_ORDNER` | Ordner auf dem Host für `stand.sqlite`, muss `99:100` gehören |
+
+Zieht die Domain in `ALT_TENANT` später in den neuen Tenant um, hier vorher auf die Tenant-ID wechseln.
+
+## 3. Starten
+
+Es werden nur `compose.yaml` und `.env` gebraucht. Compose baut das Image direkt aus diesem Repository (`main`).
+
+**Unraid (Compose Manager):** im Terminal
+`install -d -o 99 -g 100 /mnt/user/appdata/ms365-email-tenant-copy-macos` ausführen, diesen Pfad als `DATEN_ORDNER`
+eintragen, beide Dateien in einen neuen Stack einfügen, «Compose Up».
+
+**Anderer Docker-Host:**
 
 ```sh
-cp .env.beispiel .env      # ausfüllen
 mkdir -p daten && sudo chown 99:100 daten
-docker compose up -d --build
+docker compose up -d
 ```
 
-Compose baut das Image direkt aus diesem Repository (`main`), ein Klon ist nicht nötig. Nach Änderungen:
-`docker compose build --no-cache && docker compose up -d`.
+**Aktualisieren:** `docker compose build --no-cache && docker compose up -d`. Laufende Aufträge machen danach von selbst weiter.
 
-Unraid (Compose Manager): `compose.yaml` und `.env` in den Stack einfügen, vorher im Terminal
-`install -d -o 99 -g 100 /mnt/user/appdata/ms365-email-tenant-copy-macos` ausführen.
+## 4. Bedienen
 
-Danach `http://RECHNER:8095`, Benutzer `admin`, Kennwort aus `WEB_PASSWORT`. Die Seite spricht nur HTTP:
-im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen. Wer das Kennwort kennt, kann jedes
-Postfach der beiden Tenants kopieren.
+`http://RECHNER:8095` öffnen.
 
-Ohne Docker (macOS, Linux, Python ab 3.10):
+1. Altes und neues Postfach eintragen, für den ersten Test mit «Nur dieser Ordner».
+2. **Prüfen** zeigt Anzahl, Grösse und geschätzte Dauer. Kopiert wird dabei nichts.
+3. **Kopieren** startet. Die Seite kann geschlossen werden.
+4. «Ordner und Fehler» zeigt den Stand je Ordner und die Fehlerliste, auch als CSV.
+5. Kurz vor der Umstellung **Weiter kopieren**: holt nur, was fehlt oder neu ist.
+
+Die Seite spricht nur HTTP: im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen. Alle Benutzer
+teilen sich ein Kennwort und eine Liste. Wer das Kennwort kennt, kann jedes Postfach der beiden Tenants kopieren.
+
+### Ohne Docker (macOS, Linux, Python ab 3.9)
 
 ```sh
+git clone https://github.com/monswyk/ms365-email-tenant-copy-macos.git
+cd ms365-email-tenant-copy-macos
 export APP_ID=... ALT_TENANT=... NEU_TENANT=...
 python3 -m umzug pruefen  --quelle alt@example.com --ziel neu@example.onmicrosoft.com
 python3 -m umzug kopieren --quelle alt@example.com --ziel neu@example.onmicrosoft.com --ordner Test
 ```
+
+Das Geheimnis wird abgefragt. Der Kopierstand liegt in `~/ms365-email-tenant-copy-macos`, änderbar mit `DATEN`.
 
 ## Gut zu wissen
 
