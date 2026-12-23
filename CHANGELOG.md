@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). The running version is shown at the bottom of the web interface.
 
+## 1.1.2 - 2026-12-23
+
+- The data can be stored in a directory of the host (`DATA_DIR`), with a configurable user (`PUID`, `PGID`).
+
 ## 1.1.1 - 2026-12-23
 
 - Renamed from `ms365-email-tenant-copy-macos` to `ms365-email-tenant-copy`, the tool was never limited to macOS.

@@ -49,10 +49,11 @@ services:
     container_name: ms365-email-tenant-copy
     restart: unless-stopped
     stop_grace_period: 60s
+    user: "${PUID:-1000}:${PGID:-1000}"
     ports:
       - "8095:8095"
     volumes:
-      - data:/data
+      - ${DATA_DIR:-data}:/data
     environment:
       WEB_PASSWORD: ${WEB_PASSWORD:?is missing}
       MAX_PARALLEL_MAILBOXES: ${MAX_PARALLEL_MAILBOXES:-0}
@@ -77,6 +78,8 @@ In both cases, set your own password in `.env`:
 |---|---|
 | `WEB_PASSWORD` | Password for the web interface. Keep the single quotes, do not use a single quote in the password. |
 | `MAX_PARALLEL_MAILBOXES` | Maximum number of mailboxes at the same time, `0` = unlimited |
+| `DATA_DIR` | Optional: directory on the host for the data. Default is the Docker volume `ms365-email-tenant-copy-data`. The directory must exist and belong to `PUID:PGID`. |
+| `PUID`, `PGID` | Optional: user and group ID the container runs as, default `1000` |
 | `TZ` | Time zone for displayed times, for example `Europe/Zurich` |
 
 Then start it. The image is built from this repository, no clone is needed:
@@ -227,7 +230,7 @@ The version is shown at the bottom of the web interface. Changes are listed in t
 
 - **Duration:** Exchange allows uploads of 150 MB per 5 minutes and mailbox, in practice about 1.2 GB per hour. A faster
   computer does not help. Several mailboxes run in parallel without slowing each other down.
-- **Progress database:** `state.sqlite` in the Docker volume `ms365-email-tenant-copy-data`. If it is lost, everything is copied again and exists
+- **Progress database:** `state.sqlite` in the Docker volume `ms365-email-tenant-copy-data` or in `DATA_DIR`. If it is lost, everything is copied again and exists
   twice in the target.
 - **Duplicates** can also occur when messages are moved in the source after they were copied, or for single items if the
   computer crashes during a transfer. Messages you copied by hand are not recognized.
@@ -248,6 +251,7 @@ The version is shown at the bottom of the web interface. Changes are listed in t
 | Message | Cause and solution |
 |---|---|
 | `WEB_PASSWORD is missing a value` | `.env` is missing or the password is empty |
+| `Data directory /data is not writable` in the log | `DATA_DIR` does not belong to `PUID:PGID` |
 | `invalid_client` (AADSTS7000215) | The secret ID was entered instead of the value |
 | `missing service principal` (AADSTS7000229) | This tenant does not know the app yet. Grant consent as an administrator of **this** tenant, in a private window (step 4) |
 | `unauthorized_client` (AADSTS700016) | Consent has not been granted in this tenant (step 4), or the application ID is wrong |
