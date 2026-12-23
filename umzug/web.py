@@ -79,7 +79,7 @@ def karte(a, link=True):
 
 def seite(teil, rest=""):
     return (f'<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            f'<title>Postfach-Umzug</title><style>{STIL}</style><main><h1>Postfach-Umzug</h1>'
+            f'<title>ms365-email-tenant-copy-macos</title><style>{STIL}</style><main><h1>ms365-email-tenant-copy-macos</h1>'
             f'{f"""<div class="g"><div>{rest}</div><div id="teil">{teil}</div></div>""" if rest else f"""<div id="teil">{teil}</div>"""}</main><script>{SKRIPT}</script></html>')
 
 
@@ -114,7 +114,7 @@ def server(einst, speicher, ablauf, adresse="0.0.0.0"):
             soll = "Basic " + base64.b64encode(f"admin:{einst.passwort}".encode()).decode()
             if hmac.compare_digest(self.headers.get("Authorization", "").encode(), soll.encode()):
                 return True
-            self.antwort(401, "Anmeldung nötig", WWW_Authenticate='Basic realm="Postfach-Umzug"')
+            self.antwort(401, "Anmeldung nötig", WWW_Authenticate='Basic realm="ms365-email-tenant-copy-macos"')
             return False
 
         def do_GET(self):

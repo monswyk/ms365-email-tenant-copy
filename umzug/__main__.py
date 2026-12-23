@@ -37,7 +37,7 @@ def einstellungen(web):
     return Einstellungen(
         app_id=hole("APP_ID"), geheimnis=geheimnis or hole("APP_GEHEIMNIS"),
         alt_tenant=hole("ALT_TENANT"), neu_tenant=hole("NEU_TENANT"),
-        daten=hole("DATEN", str(pathlib.Path.home() / "Postfach-Umzug")),
+        daten=hole("DATEN", str(pathlib.Path.home() / "ms365-email-tenant-copy-macos")),
         passwort=hole("WEB_PASSWORT") if web else "",
         parallel=int(hole("PARALLEL_POSTFAECHER", "0")), port=int(hole("PORT", "8095")))
 
@@ -49,7 +49,7 @@ def web():
     s = server(einst, speicher, ablauf)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: threading.Thread(target=s.shutdown).start())
-    print(f"Postfach-Umzug läuft auf Port {einst.port}", flush=True)
+    print(f"ms365-email-tenant-copy-macos läuft auf Port {einst.port}", flush=True)
     s.serve_forever()
     ablauf.beenden()
 

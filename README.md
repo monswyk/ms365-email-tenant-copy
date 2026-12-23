@@ -1,4 +1,4 @@
-# Postfach-Umzug
+# ms365-email-tenant-copy-macos
 
 Kopiert Exchange-Online-Postfächer samt Ordnern, Kalendern, Kontakten und Aufgaben von einem
 Microsoft-365-Tenant in einen anderen. Auch Shared Mailboxes. Ohne Zusatzlizenz.
@@ -37,7 +37,7 @@ Compose baut das Image direkt aus diesem Repository (`main`), ein Klon ist nicht
 `docker compose build --no-cache && docker compose up -d`.
 
 Unraid (Compose Manager): `compose.yaml` und `.env` in den Stack einfügen, vorher im Terminal
-`install -d -o 99 -g 100 /mnt/user/appdata/postfach-umzug` ausführen.
+`install -d -o 99 -g 100 /mnt/user/appdata/ms365-email-tenant-copy-macos` ausführen.
 
 Danach `http://RECHNER:8095`, Benutzer `admin`, Kennwort aus `WEB_PASSWORT`. Die Seite spricht nur HTTP:
 im internen Netz lassen oder hinter einen Reverse Proxy mit TLS stellen. Wer das Kennwort kennt, kann jedes

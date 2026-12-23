@@ -1,8 +1,8 @@
 services:
-  postfach-umzug:
+  ms365-email-tenant-copy-macos:
     build: https://github.com/monswyk/ms365-email-tenant-copy-macos.git#main
-    image: postfach-umzug:latest
-    container_name: postfach-umzug
+    image: ms365-email-tenant-copy-macos:latest
+    container_name: ms365-email-tenant-copy-macos
     restart: unless-stopped
     stop_grace_period: 60s
     ports:
