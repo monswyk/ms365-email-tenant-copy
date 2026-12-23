@@ -99,13 +99,19 @@ app in step 4.
    - Click **Register**.
 3. Copy the **Application (client) ID** from the overview page.
 4. Go to **API permissions → Add a permission**. On the tab **Microsoft APIs**, click the tile **Microsoft Graph**, then
-   **Application permissions** (not *Delegated permissions*). Search for these four, select them and click **Add permissions**:
-   - `MailboxItem.ImportExport.All`
-   - `MailboxItem.Read.All`
-   - `MailboxFolder.ReadWrite.All`
-   - `User.Read.All`
+   **Application permissions** (not *Delegated permissions*). Search for the permissions, select them and click
+   **Add permissions**:
 
-   Only if you want to **move** items (delete them in the source), also add `MailboxItem.ReadWrite.All`.
+   | Permission | To copy | To move |
+   |---|---|---|
+   | `MailboxItem.ImportExport.All` | required | required |
+   | `MailboxItem.Read.All` | required | required |
+   | `MailboxFolder.ReadWrite.All` | required | required |
+   | `User.Read.All` | required | required |
+   | `MailboxItem.ReadWrite.All` | not needed | **required** |
+
+   To move means that items are deleted in the source after they were copied, see
+   [Moving instead of copying](#moving-instead-of-copying). You can add the fifth permission later.
 5. Go to **Certificates & secrets → New client secret**. Copy the **Value** right away, it is shown only once. The
    *Secret ID* next to it is not needed.
 
@@ -127,7 +133,7 @@ matter here.
 For **both** entries:
 
 1. Copy the link **Grant admin consent** and open it in a private browser window. Sign in as a Global Administrator of
-   **that** tenant and accept the four permissions. You end up on office.com, which is expected.
+   **that** tenant and accept the permissions. You end up on office.com, which is expected.
 2. Click **Check access**. Expected result: *Access checked, all permissions for copying granted.*
 
 > **Note:** Right after granting consent, **Check access** can still report *Consent missing for: …* although everything is
