@@ -13,20 +13,22 @@ CREATE TABLE IF NOT EXISTS tenant (
   secret TEXT NOT NULL, access TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS job (
   id INTEGER PRIMARY KEY, source_tenant INTEGER NOT NULL, source TEXT NOT NULL,
-  target_tenant INTEGER NOT NULL, target TEXT NOT NULL, only_folder TEXT NOT NULL DEFAULT '',
+  target_tenant INTEGER NOT NULL, target TEXT NOT NULL, target_root TEXT NOT NULL DEFAULT '', only_folder TEXT NOT NULL DEFAULT '',
   skip_trash INTEGER NOT NULL DEFAULT 0, move INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'ready', message TEXT NOT NULL DEFAULT '', started TEXT, ended TEXT,
-  UNIQUE (source_tenant, source, target_tenant, target, only_folder));
+  UNIQUE (source_tenant, source, target_tenant, target, target_root, only_folder));
 CREATE TABLE IF NOT EXISTS folder (
   job INTEGER, position INTEGER, name TEXT, total INTEGER, done INTEGER DEFAULT 0,
-  size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, kept INTEGER DEFAULT 0, PRIMARY KEY (job, position));
+  size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, kept INTEGER DEFAULT 0,
+  valid INTEGER, invalid INTEGER, PRIMARY KEY (job, position));
 CREATE TABLE IF NOT EXISTS error (
   job INTEGER, folder TEXT, type TEXT, created TEXT, size INTEGER, reason TEXT);
 """
 
 # Columns added after the first version.
 NEW_COLUMNS = (("copied", "target_item", "TEXT NOT NULL DEFAULT ''"), ("job", "move", "INTEGER NOT NULL DEFAULT 0"),
-               ("folder", "deleted", "INTEGER DEFAULT 0"), ("folder", "kept", "INTEGER DEFAULT 0"))
+               ("folder", "deleted", "INTEGER DEFAULT 0"), ("folder", "kept", "INTEGER DEFAULT 0"),
+               ("folder", "valid", "INTEGER"), ("folder", "invalid", "INTEGER"))
 
 
 def now():
@@ -45,9 +47,17 @@ class Store:
         with self.lock, self.db:
             self.db.executescript(SCHEMA)
             for table, column, kind in NEW_COLUMNS:
-                if column not in [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]:
+                if column not in self.columns(table):
                     self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            if "target_root" not in self.columns("job"):
+                # The unique constraint changed, so the table has to be created again.
+                names = ", ".join(self.columns("job"))
+                self.db.executescript(f"""ALTER TABLE job RENAME TO old_job; {SCHEMA}
+                    INSERT INTO job ({names}) SELECT {names} FROM old_job; DROP TABLE old_job;""")
             self.db.execute("UPDATE tenant SET access='copy' WHERE access='ok'")
+
+    def columns(self, table):
+        return [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]
 
     def read(self, sql, *values):
         with self.lock:
@@ -91,17 +101,20 @@ class Store:
         self.write("DELETE FROM tenant WHERE id=?", tenant_id)
         return ""
 
-    def add_job(self, source_tenant, source, target_tenant, target, only_folder="", skip_trash=False, move=False):
+    def add_job(self, source_tenant, source, target_tenant, target, only_folder="", skip_trash=False, move=False,
+                target_root=""):
         return self.write("INSERT OR IGNORE INTO job (source_tenant, source, target_tenant, target, only_folder, "
-                          "skip_trash, move) VALUES (?,?,?,?,?,?,?)",
-                          source_tenant, source, target_tenant, target, only_folder, int(skip_trash), int(move))
+                          "skip_trash, move, target_root) VALUES (?,?,?,?,?,?,?,?)",
+                          source_tenant, source, target_tenant, target, only_folder, int(skip_trash), int(move),
+                          target_root)
 
     def jobs(self):
         return self.read("""SELECT j.*, f.*, s.tenant AS source_name, t.tenant AS target_name,
               (SELECT COUNT(*) FROM error e WHERE e.job=j.id) AS errors
             FROM job j LEFT JOIN tenant s ON s.id=j.source_tenant LEFT JOIN tenant t ON t.id=j.target_tenant
             LEFT JOIN (SELECT job, SUM(total) AS total, SUM(done) AS done, SUM(size) AS size,
-              SUM(done_size) AS done_size, SUM(deleted) AS deleted, SUM(kept) AS kept FROM folder GROUP BY job) f
+              SUM(done_size) AS done_size, SUM(deleted) AS deleted, SUM(kept) AS kept,
+              SUM(valid) AS valid, SUM(invalid) AS invalid FROM folder GROUP BY job) f
             ON f.job=j.id ORDER BY j.id""")
 
     def delete_job(self, job_id):
@@ -129,6 +142,10 @@ class Reporter:
     def deleted(self, position, deleted, kept):
         self.store.write("UPDATE folder SET deleted=?, kept=? WHERE job=? AND position=?",
                          deleted, kept, self.job_id, position)
+
+    def validated(self, position, valid, invalid):
+        self.store.write("UPDATE folder SET valid=?, invalid=? WHERE job=? AND position=?",
+                         valid, invalid, self.job_id, position)
 
     def error(self, folder, item, reason):
         self.store.write("INSERT INTO error VALUES (?,?,?,?,?,?)", self.job_id, folder, item.get("type", ""),

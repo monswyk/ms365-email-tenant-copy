@@ -45,9 +45,9 @@ class Copying(Base):
         reset()
         self.store = new_store(tempfile.mkdtemp())
 
-    def run_job(self, action="copy", folder="", skip_trash=False, move=False):
-        self.store.add_job(1, "a@old.example", 2, "a@new.example", folder, skip_trash)
-        job = dict(self.store.read("SELECT * FROM job WHERE only_folder=?", folder)[0], action=action, move=move)
+    def run_job(self, action="copy", folder="", skip_trash=False, move=False, root=""):
+        self.store.add_job(1, "a@old.example", 2, "a@new.example", folder, skip_trash, target_root=root)
+        job = dict(self.store.read("SELECT * FROM job WHERE only_folder=? AND target_root=?", folder, root)[0], action=action, move=move)
         result = runner.execute(self.store, job, threading.Event())
         return result, next(j for j in self.store.jobs() if j["id"] == job["id"])
 
@@ -92,6 +92,37 @@ class Copying(Base):
         self.assertEqual(self.run_job(), (("done", ""), self.store.jobs()[1]))
         self.assert_same()
 
+    def new_inbox(self):
+        new = state.boxes["new"]
+        return new.items[next(fid for fid, f in new.folders.items() if f["wellKnownName"] == "inbox")]
+
+    def test_validation(self):
+        job = self.run_job()[1]
+        self.assertEqual((job["valid"], job["invalid"]), (309, 0))
+        self.new_inbox()[0]["data"] = "changed"
+        self.new_inbox()[1]["flags"] = "9"              # a draft
+        del self.new_inbox()[2]
+        imports = state.imports
+        result, job = self.run_job("validate")
+        self.assertEqual((job["valid"], job["invalid"], state.imports), (306, 3, imports))
+        self.assertEqual(result, ("done", "Problems: 3, see errors"))
+        reasons = [r[0] for r in self.store.read("SELECT reason FROM error")]
+        self.assertCountEqual(reasons, ["Validation: different subject", "Validation: different draft state",
+                                   "Validation: not in the target folder (missing, moved or deleted)"])
+
+    def test_target_folder(self):
+        job = self.run_job(root="Migration/2026")[1]
+        self.assertEqual((job["valid"], job["invalid"]), (309, 0))
+        tree = state.boxes["new"].tree()
+        self.assertEqual(sum(tree[("Migration", "2026", "Posteingang")].values()), 250)
+        self.assertEqual(sum(tree[("Migration", "2026", "Posteingang", "Customers/A & B", "Deep")].values()), 3)
+        self.assertEqual(sum(tree[("inbox",)].values()), 0)
+        imports = state.imports
+        self.run_job(root="Migration/2026")
+        self.assertEqual(state.imports, imports)
+        self.run_job()                                  # a copy to the original place is independent
+        self.assertEqual(sum(state.boxes["new"].tree()[("inbox",)].values()), 250)
+
     def test_unknown_folder(self):
         self.assertEqual(self.run_job(folder="Missing")[0][0], "failed")
 
@@ -128,7 +159,7 @@ class Copying(Base):
         inbox = next(fid for fid, f in new.folders.items() if f["wellKnownName"] == "inbox")
         new.items[inbox] = new.items[inbox][:100]       # as if 150 items were missing in the target
         job = self.move()[1]
-        self.assertEqual((job["deleted"], job["kept"]), (149, 160))
+        self.assertEqual((job["deleted"], job["invalid"], self.left()), (149, 150, 160))
 
     def test_move_keeps_items_that_failed(self):
         old = state.boxes["old"]
@@ -147,9 +178,17 @@ class Copying(Base):
             db.executescript("""CREATE TABLE copied (source TEXT, target TEXT, item TEXT,
                 PRIMARY KEY (source, target, item)) WITHOUT ROWID; INSERT INTO copied VALUES ('a','b','c');
                 CREATE TABLE folder (job INTEGER, position INTEGER, name TEXT, total INTEGER, done INTEGER DEFAULT 0,
-                size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, PRIMARY KEY (job, position));""")
+                size INTEGER DEFAULT 0, done_size INTEGER DEFAULT 0, PRIMARY KEY (job, position));
+                CREATE TABLE job (id INTEGER PRIMARY KEY, source_tenant INTEGER NOT NULL, source TEXT NOT NULL,
+                target_tenant INTEGER NOT NULL, target TEXT NOT NULL, only_folder TEXT NOT NULL DEFAULT '',
+                skip_trash INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ready', message TEXT NOT NULL DEFAULT '', started TEXT, ended TEXT,
+                UNIQUE (source_tenant, source, target_tenant, target, only_folder));
+                INSERT INTO job (id, source_tenant, source, target_tenant, target) VALUES (7, 1, 'x', 2, 'y');""")
         self.assertEqual(Store(directory).copied("a", "b"), {"c": ""})
-        self.assertEqual(Store(directory).jobs(), [])
+        store = Store(directory)
+        self.assertEqual([(j["id"], j["source"], j["target_root"]) for j in store.jobs()], [(7, "x", "")])
+        self.assertEqual((store.add_job(1, "x", 2, "y"), store.add_job(1, "x", 2, "y", target_root="M")), (0, 1))
 
     def test_upload_limit(self):
         before = core.UPLOAD_WINDOW, core.UPLOAD_BYTES

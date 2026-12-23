@@ -14,7 +14,8 @@ def execute(store, job, stop):
         if job["action"] == "check":
             core.check(source, reporter, job["only_folder"], job["skip_trash"])
             return "checked", ""
-        core.copy(source, target, store, reporter, job["only_folder"], job["skip_trash"], job["move"])
+        core.transfer(source, target, store, reporter, job["only_folder"], job["skip_trash"], job["target_root"],
+                      job["move"], validate_only=job["action"] == "validate")
         n = store.read("SELECT COUNT(*) FROM error WHERE job=?", job["id"])[0][0]
         return "done", f"Problems: {n}, see errors" if n else ""
     except core.Stopped:

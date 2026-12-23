@@ -9,7 +9,7 @@ import urllib.parse
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import core
+from . import __version__, core
 
 NAME = "ms365-email-tenant-copy-macos"
 STATUS = {"ready": "Ready", "waiting": "Waiting", "running": "Running", "done": "Done",
@@ -49,17 +49,18 @@ let d;try{d=await(await fetch('/settings/'+chosen+'/mailboxes')).json()}catch(e)
 if(chosen!==s.value)return;if(d.error){h.textContent='List not available: '+d.error;return}
 l.replaceChildren(...d.mailboxes.map(m=>{const o=document.createElement('option');o.value=m;return o}));
 h.textContent=d.mailboxes.length+' addresses found, type to search'};s.addEventListener('change',load);load()}
-const t=document.querySelector('[name=source_tenant]'),m=document.querySelector('[name=source]');let last='';
-const folders=async()=>{const l=document.getElementById('folder_list'),h=document.querySelector('[data-hint=folder_list]');
+for(const side of ['source','target']){const t=document.querySelector(`[name=${side}_tenant]`),m=document.querySelector(`[name=${side}]`);let last='';
+const folders=async()=>{const l=document.getElementById(side+'_folders'),h=document.querySelector(`[data-hint=${side}_folders]`);
 const key=t.value+' '+m.value.trim();if(key===last)return;last=key;l.replaceChildren();h.textContent='';
 if(!t.value||!m.checkValidity())return;h.textContent='Loading folders';let d;
 try{d=await(await fetch('/settings/'+t.value+'/folders?mailbox='+encodeURIComponent(m.value.trim()))).json()}catch(e){d={error:'not reachable'}}
 if(key!==last)return;if(d.error){h.textContent='List not available: '+d.error;return}
 l.replaceChildren(...d.folders.map(f=>{const o=document.createElement('option');o.value=f;return o}));
 h.textContent=d.folders.length+' folders found, type to search'};
-m.addEventListener('change',folders);t.addEventListener('change',folders);folders()"""
+m.addEventListener('change',folders);t.addEventListener('change',folders);folders()}"""
 FOOTER = f"""<footer><span>Monswyk AG</span><a href="https://www.monswyk.com" target="_blank" rel="noopener">monswyk.com</a>
-<a href="https://github.com/monswyk/{NAME}/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></footer>"""
+<a href="https://github.com/monswyk/{NAME}/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+<a href="https://github.com/monswyk/{NAME}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Version {__version__}</a></footer>"""
 
 
 def gb(size):
@@ -96,6 +97,10 @@ def job_card(job, link=True):
         else:
             lines.append(f'<progress max="{job["total"] or 1}" value="{job["done"] or 0}"></progress>'
                          f'{number(job["done"])} of {number(job["total"])} items, {gb(job["done_size"])} copied')
+            if job["valid"] is not None:
+                checked = job["valid"] + (job["invalid"] or 0)
+                lines.append(f'<span class="{"red" if job["invalid"] else ""}">Validation: {number(job["valid"])} of '
+                             f'{number(checked)} copied items match the source</span>')
             if job["move"]:
                 kept = f', {number(job["kept"])} kept there' if job["kept"] else ""
                 lines.append(f'{number(job["deleted"])} items deleted in the source{kept}')
@@ -105,6 +110,7 @@ def job_card(job, link=True):
     if times:
         lines.append(f'<span class="muted">{times}</span>')
     options = ["<b>move: deletes items in the source</b>"] if job["move"] else []
+    options += [f'into folder "{escape(job["target_root"])}"'] if job["target_root"] else []
     options += [f'only folder "{escape(job["only_folder"])}"'] if job["only_folder"] else []
     options += ["without deleted and junk items"] if job["skip_trash"] else []
     if status in ("running", "waiting"):
@@ -120,7 +126,10 @@ def job_card(job, link=True):
         question = ""
         if job["move"]:
             question = "Items are deleted in the source mailbox after they were copied and verified. Continue?"
-        buttons = button(job_id, "check", "Count items only") + button(job_id, "copy", start, True, question)
+        buttons = button(job_id, "check", "Count items only")
+        if job["done"]:
+            buttons += button(job_id, "validate", "Validate again" if job["valid"] is not None else "Validate")
+        buttons += button(job_id, "copy", start, True, question)
         if not link:
             buttons += button(job_id, "delete", "Remove from list")
     if link:
@@ -153,9 +162,12 @@ def job_form(tenants, values=None, error=""):
     return (f'<h2>Copy a mailbox</h2><p class="muted">You can close this page, copying continues in the background.</p>'
             f'{message}<form class="card" method="post" action="/new">'
             f'{mailbox_fields("source", "Source", tenants, values)}{mailbox_fields("target", "Target", tenants, values)}'
-            f'<label>Only this folder (empty = everything)<input name="only_folder" list="folder_list" autocomplete="off" '
+            f'<label>Copy into this target folder (empty = same place as in the source)<input name="target_root" '
+            f'list="target_folders" autocomplete="off" placeholder="Migration" value="{escape(values.get("target_root", ""))}"></label>'
+            f'<datalist id="target_folders"></datalist><p class="muted" data-hint="target_folders"></p>'
+            f'<label>Only this source folder (empty = everything)<input name="only_folder" list="source_folders" autocomplete="off" '
             f'placeholder="Inbox/Customers" value="{escape(values.get("only_folder", ""))}"></label>'
-            f'<datalist id="folder_list"></datalist><p class="muted" data-hint="folder_list"></p>'
+            f'<datalist id="source_folders"></datalist><p class="muted" data-hint="source_folders"></p>'
             f'<label class="check"><input type="checkbox" name="skip_trash" value="1"'
             f'{" checked" if "skip_trash" in values else ""}>Skip deleted and junk items</label>'
             f'<label class="check"><input type="checkbox" name="move" value="1"{" checked" if "move" in values else ""}>'
@@ -201,14 +213,17 @@ def job_details(store, job):
         html += (f'<h2>Errors ({job["errors"]})</h2><p><a href="/job/{job["id"]}/errors.csv">Download as CSV</a></p>'
                  f'<div class="card scroll"><table><tr><th>Folder<th>Created<th>Reason</tr>{rows}</table></div>')
 
+    def validation(f):
+        return "" if f["valid"] is None else f'{number(f["valid"])} of {number(f["valid"] + f["invalid"])}'
+
     def deleted_cells(f):
         return f'<td class=num>{number(f["deleted"])}<td class=num>{number(f["kept"])}' if job["move"] else ""
     folders = store.read("SELECT * FROM folder WHERE job=? ORDER BY position", job["id"])
     if folders:
         rows = "".join(f'<tr><td>{escape(f["name"])}<td class=num>{number(f["done"])}<td class=num>{number(f["total"])}'
-                       f'<td class=num>{gb(f["size"])}{deleted_cells(f)}</tr>' for f in folders)
+                       f'<td class=num>{gb(f["size"])}<td class=num>{validation(f)}{deleted_cells(f)}</tr>' for f in folders)
         html += ('<h2>Folders</h2><div class="card scroll"><table><tr><th>Folder<th class=num>Copied<th class=num>Total'
-                 f'<th class=num>Size{"<th class=num>Deleted in source<th class=num>Kept" if job["move"] else ""}</tr>{rows}</table></div>')
+                 f'<th class=num>Size<th class=num>Validated{"<th class=num>Deleted in source<th class=num>Kept" if job["move"] else ""}</tr>{rows}</table></div>')
     return html
 
 
@@ -326,7 +341,7 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
                 return self.change_tenant(parts, form)
             if parts[0] == "job" and len(parts) == 3 and parts[1].isdigit():
                 job_id, action = int(parts[1]), parts[2]
-                if action in ("check", "copy"):
+                if action in ("check", "copy", "validate"):
                     runner.start(job_id, action)
                 elif action == "stop":
                     runner.stop(job_id)
@@ -348,7 +363,8 @@ def create_server(store, runner, password, port, host="0.0.0.0"):
             elif (ids[0], source) == (ids[1], target):
                 error = "Source and target are the same mailbox."
             elif not store.add_job(ids[0], source, ids[1], target, form.get("only_folder", "").strip("/"),
-                                   "skip_trash" in form, "move" in form):
+                                   "skip_trash" in form, "move" in form,
+                                   "/".join(p.strip() for p in form.get("target_root", "").split("/") if p.strip())):
                 error = "This mailbox is already in the list."
             if error:
                 return self.home(values=form, error=error)

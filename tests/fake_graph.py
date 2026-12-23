@@ -129,10 +129,11 @@ class Handler(BaseHTTPRequestHandler):
         if rest[-1] == "items":
             rows = [{k: i[k] for k in ("id", "size", "type")} for i in box.items[rest[1]]]
             if "$expand" in query:
-                assert "Boolean 0x0029" in query["$expand"][0]
                 for row, i in zip(rows, box.items[rest[1]]):
-                    if i["receipt"]:
-                        row["singleValueExtendedProperties"] = [{"id": "Boolean 0x0029", "value": "true"}]
+                    values = {"String 0x0037": "Subject " + i["data"], "SystemTime 0x0E06": "2020-01-01T00:00:00Z",
+                              "Integer 0x0E07": i.get("flags", "1"), "Boolean 0x0029": "true" if i["receipt"] else "false"}
+                    row["singleValueExtendedProperties"] = [{"id": k, "value": v} for k, v in values.items()
+                                                            if f"'{k}'" in query["$expand"][0]]
             return self.paged(url, query, rows)
         parent = None if rest == ["folders"] else rest[1]
         children = [f for f in box.folders.values() if f["parent"] == parent]
@@ -160,7 +161,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.fail(403)
             if state.imports in state.throttled:
                 return self.fail(429, {"Retry-After": "1"})
-            item_id = state.boxes["new"].add_item(body["FolderId"], body["Data"])
+            kinds = {i["data"]: i["type"] for rows in state.boxes["old"].items.values() for i in rows}
+            item_id = state.boxes["new"].add_item(body["FolderId"], body["Data"], kinds[body["Data"]])
         return self.reply(200, {"itemId": item_id, "changeKey": "y"})
 
     def export(self, box, ids):

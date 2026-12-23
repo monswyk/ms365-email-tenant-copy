@@ -38,6 +38,10 @@ MOVE_PERMISSION = "MailboxItem.ReadWrite.All"      # needed in the source tenant
 KEEP_TYPES = ("IPM.Appointment", "IPM.OLE.CLASS")
 # Deleting these unread could notify the sender (read receipt and non-receipt requested).
 RECEIPTS = ("Boolean 0x0029", "Boolean 0x0C06")
+# Compared between source and target to validate a copy.
+COMPARED = {"String 0x0037": "subject", "String 0x1035": "message ID", "SystemTime 0x0E06": "received time",
+            "Boolean 0x0E1B": "attachments"}
+FLAGS = "Integer 0x0E07"            # bit 8 marks a draft
 
 
 class Stopped(Exception):
@@ -149,10 +153,10 @@ class Mailbox:
             if f.get("childFolderCount"):
                 yield from self.folders(f["id"], f["path"])
 
-    def items(self, folder_id, receipts=False):
+    def items(self, folder_id, properties=()):
         query = {"$select": "id,type,size,createdDateTime", "$top": 100}
-        if receipts:
-            condition = " or ".join(f"id eq '{r}'" for r in RECEIPTS)
+        if properties:
+            condition = " or ".join(f"id eq '{p}'" for p in properties)
             query["$expand"] = f"singleValueExtendedProperties($filter={condition})"
         return self.pages(self.folder_url(folder_id) + "/items?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote))
 
@@ -264,30 +268,37 @@ def check(source, reporter, only_folder="", skip_trash=False):
 
 
 class TargetFolders:
-    """Finds the matching target folder or creates it."""
+    """Finds the matching target folder or creates it.
 
-    def __init__(self, target):
+    With a root such as "Migration", everything is placed below that folder. The Inbox then becomes
+    Migration/Inbox instead of being merged into the Inbox of the target.
+    """
+
+    def __init__(self, target, root=""):
         self.target, self.known, self.children, self.mapping = target, {}, {}, {}
         for f in target.folders():
             if f["known"]:
                 self.known[f["known"]] = f["id"]
             self.children[(f["parent"], f["displayName"].casefold())] = f["id"]
+        self.root = None
+        for part in root.split("/") if root else ():
+            self.root = self.child(self.root, part, "IPF.Note")
+
+    def child(self, parent, name, kind):
+        key = (parent, name.casefold())
+        if key not in self.children:
+            url = self.target.url + "/folders" if parent is None else self.target.folder_url(parent) + "/childFolders"
+            self.children[key] = self.target.request("POST", url, {"displayName": name, "type": kind})["id"]
+        return self.children[key]
 
     def get(self, f):
         """Returns the target ID. Default folders match regardless of mailbox language."""
-        if f["known"] in self.known:
+        if self.root is None and f["known"] in self.known:
             target_id = self.known[f["known"]]
         else:
             if f["parent"] is not None and f["parent"] not in self.mapping:
                 raise GraphError(0, "Folder", "parent folder is missing in the target")
-            parent = self.mapping.get(f["parent"])
-            key = (parent, f["displayName"].casefold())
-            target_id = self.children.get(key)
-            if target_id is None:
-                url = self.target.url + "/folders" if parent is None else self.target.folder_url(parent) + "/childFolders"
-                target_id = self.target.request("POST", url, {
-                    "displayName": f["displayName"], "type": f.get("type") or "IPF.Note"})["id"]
-                self.children[key] = target_id
+            target_id = self.child(self.mapping.get(f["parent"], self.root), f["displayName"], f.get("type") or "IPF.Note")
         self.mapping[f["id"]] = target_id
         return target_id
 
@@ -318,19 +329,54 @@ def export_batch(source, batch):
         return result
 
 
+def properties(item):
+    return {p.get("id"): str(p.get("value")) for p in item.get("singleValueExtendedProperties") or []}
+
+
 def must_stay(item):
-    asks_receipt = any(str(p.get("value")).lower() == "true" for p in item.get("singleValueExtendedProperties") or [])
-    return asks_receipt or (item.get("type") or "").startswith(KEEP_TYPES)
+    values = properties(item)
+    return (any(values.get(r, "").lower() == "true" for r in RECEIPTS)
+            or (item.get("type") or "").startswith(KEEP_TYPES))
 
 
-def delete_copied(source, target, folder, target_id, items, copied, pool, reporter, position):
-    """Deletes source items that are verifiably present in the target folder."""
-    present = {i["id"] for i in target.items(target_id)}
-    running, kept = [], 0
+def differences(original, copied):
+    """Names of the compared properties that are not the same."""
+    a, b = properties(original), properties(copied)
+    found = [name for key, name in COMPARED.items() if a.get(key) != b.get(key)]
+    if int(a.get(FLAGS, 0)) & 8 != int(b.get(FLAGS, 0)) & 8:
+        found.append("draft state")
+    if original.get("type") != copied.get("type"):
+        found.append("item type")
+    return found
+
+
+def validate(target, target_id, folder, items, copied, reporter, position):
+    """Compares every copied item with its original. Returns the items that match."""
+    present = {i["id"]: i for i in target.items(target_id, (*COMPARED, FLAGS))}
+    valid, invalid = [], 0
     for i in items:
         if i["id"] not in copied:
-            continue                # not copied, already reported as an error
-        if must_stay(i) or copied[i["id"]] not in present:
+            continue                # reported by the caller
+        found = present.get(copied[i["id"]])
+        if found is None:
+            problem = "not in the target folder (missing, moved or deleted)"
+        else:
+            problem = ", ".join(differences(i, found))
+            problem = problem and "different " + problem
+        if problem:
+            invalid += 1
+            reporter.error(label(folder), i, f"Validation: {problem}")
+        else:
+            valid.append(i)
+    reporter.validated(position, len(valid), invalid)
+    return valid
+
+
+def delete_items(source, folder, items, pool, reporter, position):
+    """Deletes validated items in the source."""
+    running, kept = [], 0
+    for i in items:
+        if must_stay(i):
             kept += 1
         else:
             running.append((i, pool.submit(source.delete, folder["id"], i["id"])))
@@ -348,20 +394,57 @@ def delete_copied(source, target, folder, target_id, items, copied, pool, report
         raise Stopped
 
 
-def copy(source, target, store, reporter, only_folder="", skip_trash=False, move=False):
-    """Copies everything the store does not list as copied yet. With move, deletes it in the source afterwards."""
-    stop = source.stop
-    copied = store.copied(source.id, target.id)
+def copy_items(source, importer, store, destination, folder, target_id, items, copied, pool, reporter, position):
+    """Copies the items of one folder that are not in copied yet and adds them there."""
+    pending = [i for i in items if i["id"] not in copied]
+    size = sum(i.get("size") or 0 for i in items)
+    done, done_size = len(items) - len(pending), size - sum(i.get("size") or 0 for i in pending)
+    reporter.progress(position, len(items), done, size, done_size)
+    for batch in batches(pending):
+        if source.stop.is_set():
+            raise Stopped
+        exported = export_batch(source, batch)
+        running = []
+        for i in batch:
+            x = exported.get(i["id"]) or {"error": "not exported"}
+            if x.get("data"):
+                running.append((i, pool.submit(importer.add, target_id, x["data"])))
+            else:
+                reporter.error(label(folder), i, x.get("error") or "empty export")
+        # Record all results before stopping, otherwise the next run would create duplicates.
+        stopped = False
+        for i, future in running:
+            try:
+                new_id = (future.result() or {}).get("itemId") or ""
+            except Stopped:
+                stopped = True
+            except GraphError as e:
+                reporter.error(label(folder), i, e)
+            else:
+                store.mark_copied(source.id, destination, i["id"], new_id)
+                copied[i["id"]] = new_id
+                done, done_size = done + 1, done_size + (i.get("size") or 0)
+        reporter.progress(position, len(items), done, size, done_size)
+        if stopped:
+            raise Stopped
+
+
+def transfer(source, target, store, reporter, only_folder="", skip_trash=False, target_root="", move=False,
+             validate_only=False):
+    """Copies what is missing and validates every folder. With move, validated items are then deleted in the source."""
+    # Copies below different target folders are independent of each other.
+    destination = target.id + ("|" + "/".join(comparable(target_root.split("/"))) if target_root else "")
+    copied = store.copied(source.id, destination)
     importer = Importer(target)
     folders = select(source, only_folder, skip_trash)
-    target_folders = TargetFolders(target)
+    target_folders = TargetFolders(target, target_root)
     active = [f for f in folders if f["active"]]
     reporter.folders([(label(f), f.get("totalItemCount") or 0) for f in active])
     index = {f["id"]: i for i, f in enumerate(active)}
 
     with ThreadPoolExecutor(PARALLEL) as pool:
         for f in folders:
-            if stop.is_set():
+            if source.stop.is_set():
                 raise Stopped
             try:
                 target_id = target_folders.get(f)
@@ -370,40 +453,17 @@ def copy(source, target, store, reporter, only_folder="", skip_trash=False, move
                 continue
             if not f["active"]:
                 continue
-            items = list(source.items(f["id"], receipts=move))
-            pending = [i for i in items if i["id"] not in copied]
-            size = sum(i.get("size") or 0 for i in items)
-            done, done_size = len(items) - len(pending), size - sum(i.get("size") or 0 for i in pending)
-            reporter.progress(index[f["id"]], len(items), done, size, done_size)
-            for batch in batches(pending):
-                if stop.is_set():
-                    raise Stopped
-                exported = export_batch(source, batch)
-                running = []
-                for i in batch:
-                    x = exported.get(i["id"]) or {"error": "not exported"}
-                    if x.get("data"):
-                        running.append((i, pool.submit(importer.add, target_id, x["data"])))
-                    else:
-                        reporter.error(label(f), i, x.get("error") or "empty export")
-                # Record all results before stopping, otherwise the next run would create duplicates.
-                stopped = False
-                for i, future in running:
-                    try:
-                        new_id = (future.result() or {}).get("itemId") or ""
-                    except Stopped:
-                        stopped = True
-                    except GraphError as e:
-                        reporter.error(label(f), i, e)
-                    else:
-                        store.mark_copied(source.id, target.id, i["id"], new_id)
-                        copied[i["id"]] = new_id
-                        done, done_size = done + 1, done_size + (i.get("size") or 0)
-                reporter.progress(index[f["id"]], len(items), done, size, done_size)
-                if stopped:
-                    raise Stopped
-            if move:
-                delete_copied(source, target, f, target_id, items, copied, pool, reporter, index[f["id"]])
+            position = index[f["id"]]
+            items = list(source.items(f["id"], (*COMPARED, FLAGS, *RECEIPTS)))
+            if validate_only:
+                done = [i for i in items if i["id"] in copied]
+                reporter.progress(position, len(items), len(done), sum(i.get("size") or 0 for i in items),
+                                  sum(i.get("size") or 0 for i in done))
+            else:
+                copy_items(source, importer, store, destination, f, target_id, items, copied, pool, reporter, position)
+            valid = validate(target, target_id, f, items, copied, reporter, position)
+            if move and not validate_only:
+                delete_items(source, f, valid, pool, reporter, position)
 
 
 def sign_in(row):

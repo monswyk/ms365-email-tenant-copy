@@ -7,6 +7,8 @@ tasks. Works for user and shared mailboxes. No additional Microsoft license requ
 - Any number of mailboxes at the same time, but never two jobs on the same mailbox.
 - Resumes where it left off after a stop or restart.
 - Running it again copies only what is new or missing.
+- Validates every copied item against its original.
+- Optionally copies everything below one target folder, for example `Migration`.
 - Python standard library and SQLite only.
 
 > **Status:** covered by automated tests against an imitation of Microsoft Graph. Not yet tested against real tenants, so
@@ -164,12 +166,30 @@ Nobody has to sign in to individual mailboxes. Access works through the app.
 The button changes with the state of the job: **Resume copying** after a stop or failure, **Copy missing items** if single
 items could not be copied.
 
+## Validation
+
+After each folder, every copied item is looked up in the target and compared with its original: subject, message ID,
+received time, attachments present, item type and draft state. The contents of messages and attachments are not compared.
+
+The card shows for example *Validation: 258 of 258 copied items match the source*. Differences are listed under **Folders
+and errors**. **Validate again** repeats the comparison at any time without copying anything. Items you have moved or deleted
+in the new mailbox in the meantime are then reported as *not in the target folder*.
+
+## Copying into another target folder
+
+By default, folders end up in the same place as in the source, and default folders such as the Inbox are merged with those of
+the target. To keep everything separate, enter a folder in *Copy into this target folder*, for example `Migration` or
+`Archive/Old mailbox`. It is created if it does not exist. The Inbox then becomes `Migration/Inbox`.
+
+Copies into different target folders are independent of each other: an item that was already copied to its original place is
+copied again into `Migration`.
+
 ## Moving instead of copying
 
 Select **Move instead of copy** when adding a mailbox. Items are then deleted in the source, folder by folder, after they
 were copied. This is off by default.
 
-- An item is deleted only if it was copied **and** is found in the target folder. Everything else stays in the source.
+- An item is deleted only if it was copied **and** passed the [validation](#validation). Everything else stays in the source.
 - It is a soft delete. Items leave the folder but remain recoverable for the retention time of the mailbox, by default
   14 days. They count towards the *Recoverable Items* quota, which can fill up with large mailboxes. Further items are then
   not deleted and listed as errors, nothing is lost.
@@ -199,6 +219,8 @@ docker compose up -d
 ```
 
 This rebuilds the image from the current `main` branch. Running jobs resume on their own.
+
+The version is shown at the bottom of the web interface. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Good to know
 
