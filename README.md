@@ -23,6 +23,10 @@ Microsoft Entra ID is part of every Microsoft 365 tenant. The free edition is su
 
 ## 1. Start the container
 
+You need two files in an empty directory: `compose.yaml` and `.env`. Use either option.
+
+**Option A: download them**
+
 ```sh
 mkdir ms365-email-tenant-copy-macos
 cd ms365-email-tenant-copy-macos
@@ -30,7 +34,41 @@ curl -O https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/
 curl -o .env https://raw.githubusercontent.com/monswyk/ms365-email-tenant-copy-macos/main/.env.example
 ```
 
-Open `.env` and set a password for the web interface:
+**Option B: create them yourself**
+
+`compose.yaml`:
+
+```yaml
+services:
+  ms365-email-tenant-copy-macos:
+    build: https://github.com/monswyk/ms365-email-tenant-copy-macos.git#main
+    image: ms365-email-tenant-copy-macos:latest
+    pull_policy: build
+    container_name: ms365-email-tenant-copy-macos
+    restart: unless-stopped
+    stop_grace_period: 60s
+    ports:
+      - "8095:8095"
+    volumes:
+      - data:/data
+    environment:
+      WEB_PASSWORD: ${WEB_PASSWORD:?is missing}
+      MAX_PARALLEL_MAILBOXES: ${MAX_PARALLEL_MAILBOXES:-0}
+      TZ: ${TZ:-UTC}
+
+volumes:
+  data:
+```
+
+`.env`:
+
+```sh
+WEB_PASSWORD='your-password'
+MAX_PARALLEL_MAILBOXES=0
+TZ=UTC
+```
+
+In both cases, set your own password in `.env`:
 
 | Variable | Meaning |
 |---|---|

@@ -1,5 +1,6 @@
 import base64
 import json
+import pathlib
 import tempfile
 import threading
 import time
@@ -197,6 +198,12 @@ class Web(Base):
             self.call("/new", {**TENANTS, "source": f"s{i}@old.example", "target": f"t{i}@new.example"})
             self.call(f"/job/{i + 1}/check", {})
         wait_for(lambda: all(self.status(i + 1) == "checked" for i in range(6)))
+
+
+class Readme(unittest.TestCase):
+    def test_compose_file_is_up_to_date(self):
+        root = pathlib.Path(__file__).parent.parent
+        self.assertIn((root / "compose.yaml").read_text(encoding="utf-8"), (root / "README.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
