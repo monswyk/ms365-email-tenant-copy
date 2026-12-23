@@ -53,15 +53,11 @@ services:
     ports:
       - "8095:8095"
     volumes:
-      - ${DATA_DIR:-data}:/data
+      - ${DATA_DIR:?is missing}:/data
     environment:
       WEB_PASSWORD: ${WEB_PASSWORD:?is missing}
       MAX_PARALLEL_MAILBOXES: ${MAX_PARALLEL_MAILBOXES:-0}
       TZ: ${TZ:-UTC}
-
-volumes:
-  data:
-    name: ms365-email-tenant-copy-data
 ```
 
 `.env`:
@@ -70,30 +66,27 @@ volumes:
 WEB_PASSWORD='your-password'
 MAX_PARALLEL_MAILBOXES=0
 TZ=UTC
-
-# Optional: store the data in a directory of the host instead of a Docker volume
-#DATA_DIR=/srv/appdata/ms365-email-tenant-copy
-#PUID=1000
-#PGID=1000
+DATA_DIR=/srv/appdata/ms365-email-tenant-copy
+PUID=1000
+PGID=1000
 ```
 
-To use a directory of the host, remove the `#` from the last three lines, adjust path and IDs, and create the directory
-before the first start:
-
-```sh
-mkdir -p /srv/appdata/ms365-email-tenant-copy
-chown 1000:1000 /srv/appdata/ms365-email-tenant-copy
-```
-
-In both cases, set your own password in `.env`:
+In both cases, adjust `.env`:
 
 | Variable | Meaning |
 |---|---|
 | `WEB_PASSWORD` | Password for the web interface. Keep the single quotes, do not use a single quote in the password. |
 | `MAX_PARALLEL_MAILBOXES` | Maximum number of mailboxes at the same time, `0` = unlimited |
-| `DATA_DIR` | Optional: directory on the host for the data. Default is the Docker volume `ms365-email-tenant-copy-data`. The directory must exist and belong to `PUID:PGID`. |
-| `PUID`, `PGID` | Optional: user and group ID the container runs as, default `1000` |
+| `DATA_DIR` | Directory on the host for settings and progress. Include it in your backup. |
+| `PUID`, `PGID` | User and group ID the container runs as. `DATA_DIR` must belong to them. |
 | `TZ` | Time zone for displayed times, for example `Europe/Zurich` |
+
+Create the data directory with the path and IDs from `.env`:
+
+```sh
+sudo mkdir -p /srv/appdata/ms365-email-tenant-copy
+sudo chown 1000:1000 /srv/appdata/ms365-email-tenant-copy
+```
 
 Then start it. The image is built from this repository, no clone is needed:
 
@@ -227,7 +220,7 @@ Recommendation: copy first, check the new mailbox, then move.
 Once all mailboxes are verified:
 
 1. Delete the app in the new tenant under *App registrations* and in the old tenant under *Enterprise applications*.
-2. Remove the container and its data: `docker compose down --volumes`
+2. Remove the container and its data: `docker compose down`, then delete the directory from `DATA_DIR`
 
 ## Update
 
@@ -243,7 +236,7 @@ The version is shown at the bottom of the web interface. Changes are listed in t
 
 - **Duration:** Exchange allows uploads of 150 MB per 5 minutes and mailbox, in practice about 1.2 GB per hour. A faster
   computer does not help. Several mailboxes run in parallel without slowing each other down.
-- **Progress database:** `state.sqlite` in the Docker volume `ms365-email-tenant-copy-data` or in `DATA_DIR`. If it is lost, everything is copied again and exists
+- **Progress database:** `state.sqlite` in `DATA_DIR`. If it is lost, everything is copied again and exists
   twice in the target.
 - **Duplicates** can also occur when messages are moved in the source after they were copied, or for single items if the
   computer crashes during a transfer. Messages you copied by hand are not recognized.
@@ -263,7 +256,7 @@ The version is shown at the bottom of the web interface. Changes are listed in t
 
 | Message | Cause and solution |
 |---|---|
-| `WEB_PASSWORD is missing a value` | `.env` is missing or the password is empty |
+| `WEB_PASSWORD is missing a value`, `DATA_DIR is missing a value` | `.env` is missing or the value is empty |
 | `Data directory /data is not writable` in the log | `DATA_DIR` does not belong to `PUID:PGID` |
 | `invalid_client` (AADSTS7000215) | The secret ID was entered instead of the value |
 | `missing service principal` (AADSTS7000229) | This tenant does not know the app yet. Grant consent as an administrator of **this** tenant, in a private window (step 4) |

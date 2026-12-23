@@ -10,12 +10,8 @@ services:
     ports:
       - "8095:8095"
     volumes:
-      - ${DATA_DIR:-data}:/data
+      - ${DATA_DIR:?is missing}:/data
     environment:
       WEB_PASSWORD: ${WEB_PASSWORD:?is missing}
       MAX_PARALLEL_MAILBOXES: ${MAX_PARALLEL_MAILBOXES:-0}
       TZ: ${TZ:-UTC}
-
-volumes:
-  data:
-    name: ms365-email-tenant-copy-data

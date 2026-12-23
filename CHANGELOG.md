@@ -2,16 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). The running version is shown at the bottom of the web interface.
 
-## 1.1.2 - 2026-12-23
+## 1.2.0 - 2026-12-23
 
-- The data can be stored in a directory of the host (`DATA_DIR`), with a configurable user (`PUID`, `PGID`).
+- Data is always stored in the host directory `DATA_DIR` from `.env`, no longer in a Docker volume. The container runs as
+  `PUID:PGID`.
+  Existing installations: stop the container, copy `state.sqlite` from the old volume to `DATA_DIR` and change its owner.
 
 ## 1.1.1 - 2026-12-23
 
 - Renamed from `ms365-email-tenant-copy-macos` to `ms365-email-tenant-copy`, the tool was never limited to macOS.
-- The Docker volume now has a fixed name, so renaming the Compose project no longer starts with an empty database.
-  Existing installations: find the old volume with `docker volume ls` and enter it in `compose.yaml` under
-  `volumes: data:` as `name:` together with `external: true`.
 
 ## 1.1.0 - 2026-12-23
 
