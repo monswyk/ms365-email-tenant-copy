@@ -60,6 +60,7 @@ services:
 
 volumes:
   data:
+    name: ms365-email-tenant-copy-data
 ```
 
 `.env`:
@@ -226,7 +227,7 @@ The version is shown at the bottom of the web interface. Changes are listed in t
 
 - **Duration:** Exchange allows uploads of 150 MB per 5 minutes and mailbox, in practice about 1.2 GB per hour. A faster
   computer does not help. Several mailboxes run in parallel without slowing each other down.
-- **Progress database:** `state.sqlite` in the Docker volume `data`. If it is lost, everything is copied again and exists
+- **Progress database:** `state.sqlite` in the Docker volume `ms365-email-tenant-copy-data`. If it is lost, everything is copied again and exists
   twice in the target.
 - **Duplicates** can also occur when messages are moved in the source after they were copied, or for single items if the
   computer crashes during a transfer. Messages you copied by hand are not recognized.

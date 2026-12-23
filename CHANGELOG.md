@@ -5,8 +5,9 @@ Versions follow [Semantic Versioning](https://semver.org/). The running version 
 ## 1.1.1 - 2026-12-23
 
 - Renamed from `ms365-email-tenant-copy-macos` to `ms365-email-tenant-copy`, the tool was never limited to macOS.
-  To keep settings and progress of an existing installation, keep the Compose project name: run `docker compose down`
-  (without `--volumes`), replace `compose.yaml` in the same directory and run `docker compose up -d`.
+- The Docker volume now has a fixed name, so renaming the Compose project no longer starts with an empty database.
+  Existing installations: find the old volume with `docker volume ls` and enter it in `compose.yaml` under
+  `volumes: data:` as `name:` together with `external: true`.
 
 ## 1.1.0 - 2026-12-23
 
