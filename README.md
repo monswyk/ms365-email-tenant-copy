@@ -101,7 +101,7 @@ Nur einmal, im **neuen** Tenant. Im alten wird der App später nur zugestimmt.
 
 In der Weboberfläche auf **Einstellungen**. Für den alten und für den neuen Tenant je einen Eintrag:
 
-| Feld | Alter Tenant | Neuer Tenant |
+| Feld | Tenant 1 (alt) | Tenant 2 (neu) |
 |---|---|---|
 | Tenant | `t1.onmicrosoft.com` | `t2.onmicrosoft.com` |
 | Anwendungs-ID | aus Schritt 2 | dieselbe |
@@ -125,7 +125,8 @@ An einzelnen Postfächern muss sich niemand anmelden, der Zugriff läuft über d
 
 1. Im alten Postfach einen Ordner `Test` mit einem Unterordner anlegen und in beide je eine Mail kopieren.
 2. Unter **Postfächer** Quelle und Ziel wählen, jeweils Tenant und Postfach. Bei «Nur dieser Ordner» `Test` eintragen,
-   **Hinzufügen**. Unterordner schreibt man mit Schrägstrich, z. B. `Posteingang/Kunden`.
+   **Hinzufügen**. Beispiel: `info@example.com` aus `t1.onmicrosoft.com` nach `info@t2.onmicrosoft.com` in
+   `t2.onmicrosoft.com`. Unterordner schreibt man mit Schrägstrich, z. B. `Posteingang/Kunden`.
 3. **Kopieren** klicken und warten, bis «Fertig» erscheint.
 4. In Outlook im Web beim neuen Postfach prüfen, ob beide Ordner mit ihren Mails da sind.
 
