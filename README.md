@@ -87,12 +87,14 @@ password. The page shows *Copy a mailbox*.
 
 ## 2. Register the app in Microsoft Entra
 
-Do this once, in the **new** tenant. The old tenant only grants consent later.
+Register **one** app, in the **new** tenant. Do not register a second one in the old tenant, it only grants consent to this
+app in step 4.
 
 1. Open <https://entra.microsoft.com> as an administrator of the new tenant.
 2. Go to **App registrations → New registration**.
    - Name: `ms365-email-tenant-copy-macos`
-   - Supported account types: **Multiple Entra ID tenants** (older portal versions: *Accounts in any organizational directory*)
+   - Supported account types: select **Multiple Entra ID tenants**, not *Single tenant only*. Otherwise the old tenant
+     cannot grant consent. Older portal versions call it *Accounts in any organizational directory (Multitenant)*.
    - Redirect URI: platform **Web**, value `https://office.com`
    - Click **Register**.
 3. Copy the **Application (client) ID** from the overview page.
